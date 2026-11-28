@@ -70,7 +70,14 @@ libraries="$(package_link_libraries "$link_manifest" "$workspace/link-libs.txt")
 [[ -n "$libraries" ]]
 library_names=()
 while IFS= read -r library; do library_names+=("$library"); done <<< "$libraries"
-entries="$(package_license_entries "$CODE/Tools/macos-app-licenses.txt" "${library_names[@]}")" || {
+# GeneralsX @bugfix Codex 28/11/2026 Account for the pinned upstream postprocess target.
+# CMake builds it from WW3D2/postprocess.cpp and postshader.cpp (GPL-3.0-or-later,
+# covered by the game's LICENSE.md). The desktop inventory omits this target.
+license_table="$workspace/ipados-licenses.txt"
+cp "$CODE/Tools/macos-app-licenses.txt" "$license_table"
+printf '\npostprocess game\n' >> "$license_table"
+printf 'Linked static libraries:\n%s\n' "$libraries"
+entries="$(package_license_entries "$license_table" "${library_names[@]}")" || {
   echo "Missing license inventory entries: $entries" >&2
   exit 1
 }
