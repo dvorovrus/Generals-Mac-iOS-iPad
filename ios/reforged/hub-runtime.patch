@@ -1,0 +1,81 @@
+diff --git a/GeneralsMD/Code/CMakeLists.txt b/GeneralsMD/Code/CMakeLists.txt
+--- a/GeneralsMD/Code/CMakeLists.txt
++++ b/GeneralsMD/Code/CMakeLists.txt
+@@ -920,7 +920,23 @@
+   foreach(_sdl_on SDL_STATIC SDL_VIDEO SDL_GPU)
+     set(${_sdl_on} ON CACHE BOOL "" FORCE)
+   endforeach()
++  if(ZH_HUB_RUNTIME)
++    # GeneralsX @build Codex 28/11/2026 Share SDL with the existing Hub and DXVK.
++    set(SDL_SHARED ON CACHE BOOL "" FORCE)
++    set(SDL_FRAMEWORK OFF CACHE BOOL "" FORCE)
++    set(SDL_STATIC OFF CACHE BOOL "" FORCE)
++    set(SDL_AUDIO ON CACHE BOOL "" FORCE)
++    set(SDL_RENDER ON CACHE BOOL "" FORCE)
++    set(SDL_VULKAN ON CACHE BOOL "" FORCE)
++    set(SDL_METAL ON CACHE BOOL "" FORCE)
++  endif()
+   add_subdirectory(${LIBSRC}/SDL3 ${CMAKE_CURRENT_BINARY_DIR}/SDL3)
++  if(ZH_HUB_RUNTIME)
++    set_target_properties(SDL3-shared PROPERTIES
++      BUILD_WITH_INSTALL_NAME_DIR ON INSTALL_NAME_DIR "@rpath")
++    target_link_options(SDL3-shared PRIVATE "LINKER:-no_adhoc_codesign")
++    add_library(SDL3::SDL3-static ALIAS SDL3-shared)
++  endif()
+ 
+   # miniaudio: one C file.  Its own CMakeLists builds extras and examples this does not want.
+   # It opens the platform's audio libraries at run time by default, so the static library needs
+@@ -2220,7 +2236,23 @@
+     target_compile_definitions(sdldevice PRIVATE ZH_WINDOW_ICON)
+   endif()
+ 
+-  add_executable(generals ${CMAKE_CURRENT_SOURCE_DIR}/Main/PosixMain.cpp)
++  if(ZH_HUB_RUNTIME)
++    if(NOT ZH_PLATFORM_IOS)
++      message(FATAL_ERROR "ZH_HUB_RUNTIME requires an iPhoneOS build")
++    endif()
++    add_library(generals SHARED Main/PosixMain.cpp Main/ReforgedHubRuntime.cpp)
++    target_compile_definitions(generals PRIVATE ZH_HUB_RUNTIME)
++    set_target_properties(generals PROPERTIES
++      FRAMEWORK TRUE OUTPUT_NAME ReforgedRuntime
++      MACOSX_FRAMEWORK_IDENTIFIER org.generalsx.hub.reforged-runtime
++      BUILD_WITH_INSTALL_NAME_DIR ON INSTALL_NAME_DIR "@rpath")
++    # Two-level Mach-O binding and one C export keep engine globals and new/delete private.
++    target_link_options(generals PRIVATE
++      "LINKER:-exported_symbol,_GXReforgedProbeV1"
++      "LINKER:-no_adhoc_codesign")
++  else()
++    add_executable(generals ${CMAKE_CURRENT_SOURCE_DIR}/Main/PosixMain.cpp)
++  endif()
+   target_include_directories(generals PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/Main ${GENERATED})
+   set_target_properties(generals PROPERTIES CXX_STANDARD 17)
+   target_link_libraries(generals PRIVATE sdldevice installroot)
+diff --git a/GeneralsMD/Code/Main/PosixMain.cpp b/GeneralsMD/Code/Main/PosixMain.cpp
+--- a/GeneralsMD/Code/Main/PosixMain.cpp
++++ b/GeneralsMD/Code/Main/PosixMain.cpp
+@@ -48,7 +48,9 @@
+ #if defined(__APPLE__)
+ #include <TargetConditionals.h>
+ #endif
++#ifndef ZH_HUB_RUNTIME
+ #include <SDL3/SDL_main.h>	// SDL3's main: on macOS and Linux an ordinary main
++#endif
+ 
+ #include "PreRTS.h"
+ 
+@@ -451,6 +453,7 @@
+ // main =======================================================================
+ /** Application entry point */
+ //=============================================================================
++#ifndef ZH_HUB_RUNTIME
+ int main( int argc, char *argv[] )
+ {
+ #if defined(TARGET_OS_IOS) && TARGET_OS_IOS
+@@ -675,6 +678,7 @@
+ 	return 0;
+ 
+ }  // end main
++#endif
+ 
+ // CreateGameEngine ===========================================================
+ /** Create the game engine we're going to use: SDL3's, over C1's POSIX one */

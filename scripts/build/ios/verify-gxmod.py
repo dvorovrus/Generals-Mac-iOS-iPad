@@ -6,7 +6,7 @@ import hashlib
 import json
 import sys
 import tarfile
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 
 
 def fail(message: str) -> None:
@@ -31,7 +31,11 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("package")
     ap.add_argument("--sha256")
+    ap.add_argument("--package-bytes", type=int)
     args = ap.parse_args()
+
+    if args.package_bytes is not None and Path(args.package).stat().st_size != args.package_bytes:
+        fail("package byte count mismatch")
 
     if args.sha256:
         actual = sha256(args.package)
@@ -59,6 +63,23 @@ def main() -> None:
             fail("unsupported schemaVersion")
 
         profile_files = [m for m in members if m.isfile() and m.name.startswith("profile/")]
+        # GeneralsX @build Codex 28/11/2026 Mirror the Hub's Reforged import rules.
+        if str(manifest["profileId"]).lower() == "reforged":
+            if manifest["profileId"] != "reforged" or manifest.get("runtimeAdapter") != "reforged-data-v1":
+                fail("invalid Reforged profile or runtime adapter")
+            if not profile_files or len(profile_files) != len(members) - 1:
+                fail("Reforged packages require only manifest.json and BIG resources")
+            seen = set()
+            for member in profile_files:
+                name = member.name.removeprefix("profile/")
+                if ("/" in name or "\\" in name or not name.startswith("Reforged")
+                        or not name.endswith(".big") or member.size < 16 or name.lower() in seen):
+                    fail(f"invalid Reforged resource path or size: {member.name}")
+                with tar.extractfile(member) as resource:
+                    if resource.read(4) != b"BIGF":
+                        fail(f"missing BIGF signature: {member.name}")
+                seen.add(name.lower())
+
         if len(profile_files) != int(manifest["profileFiles"]):
             fail(
                 f"profileFiles mismatch: manifest={manifest['profileFiles']} archive={len(profile_files)}"

@@ -134,7 +134,8 @@ function syncNativeSystemStatus() {
   statusLabel.textContent = damaged ? "DAMAGED" : (installed ? (updateAvailable ? "UPDATE" : "READY") : "NOT INSTALLED");
   statusLabel.classList.toggle("status-text--warning", !installed || updateAvailable || damaged);
   statusLabel.classList.toggle("status-text--ready", installed && healthy && !updateAvailable);
-  playLabel.textContent = damaged ? "REPAIR" : (!installed ? "INSTALL" : (updateAvailable ? "UPDATE" : "PLAY"));
+  playLabel.textContent = damaged ? "REPAIR" : (!installed ? "INSTALL" : (updateAvailable ? "UPDATE" :
+    (profile?.runtimeCheckOnly ? "CHECK RUNTIME" : "PLAY")));
 }
 
 async function syncNativeState() {
@@ -818,14 +819,14 @@ playButton.addEventListener("click", async () => {
     return;
   }
 
-  if (profileId !== "online" && !nativeState?.online?.installed) {
+  if (!profile?.runtimeCheckOnly && profileId !== "online" && !nativeState?.online?.installed) {
     showToast("Install Zero Hour + Online base content first");
     return;
   }
 
   try {
-    await nativeRequest("play", { profileId });
-    showToast(`Starting ${activeCard.dataset.title}…`);
+    const result = await nativeRequest("play", { profileId });
+    showToast(result?.report || `Starting ${activeCard.dataset.title}…`);
   } catch (error) {
     showToast(error.message || "Launch failed");
   }
@@ -1352,6 +1353,7 @@ function renderDiagnostics() {
     <div class="diagnostic-block" id="diagnosticReport">${diagnosticsReport()}</div>
     <div class="diagnostics-actions">
       <button type="button" class="diagnostics-action" data-diagnostics-refresh>Refresh</button>
+      ${nativeState?.reforgedRuntimeProbe ? '<button type="button" class="diagnostics-action" data-reforged-probe>Check Reforged runtime</button>' : ""}
       <button type="button" class="diagnostics-action" data-diagnostics-export>Save to Files</button>
       <button type="button" class="diagnostics-action" data-diagnostics-share>Share report + logs</button>
       <button type="button" class="diagnostics-action diagnostics-action--danger" data-diagnostics-clear>Clear logs</button>
@@ -1376,6 +1378,20 @@ function renderDiagnostics() {
 
   modalBody.querySelector("[data-diagnostics-refresh]").addEventListener("click", refreshDiagnostics);
   if (hasNativeBridge) refreshDiagnostics();
+
+  // GeneralsX @feature Codex 28/11/2026 Show the result of the embedded runtime check.
+  const reforgedProbe = modalBody.querySelector("[data-reforged-probe]");
+  reforgedProbe?.addEventListener("click", async () => {
+    reforgedProbe.disabled = true;
+    try {
+      const result = await nativeRequest("reforgedRuntimeProbe");
+      showToast(result.report);
+    } catch (error) {
+      showToast(error.message || "Reforged runtime check failed");
+    } finally {
+      reforgedProbe.disabled = false;
+    }
+  });
 
   modalBody.querySelector("[data-diagnostics-export]").addEventListener("click", async () => {
     if (!hasNativeBridge) {

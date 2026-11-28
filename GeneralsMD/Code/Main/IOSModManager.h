@@ -46,6 +46,7 @@ typedef void (^GXHubCatalogCompletion)(
 FOUNDATION_EXPORT void GXHubRefreshRemoteCatalog(GXHubCatalogCompletion completion);
 
 FOUNDATION_EXPORT BOOL GXHubDownloadBusy(void);
+FOUNDATION_EXPORT BOOL GXHubIsReforgedProfile(NSString * _Nullable profileId);
 FOUNDATION_EXPORT NSString * _Nullable GXHubActiveDownloadProfile(void);
 FOUNDATION_EXPORT NSDictionary<NSString *, id> *GXHubDownloadStatus(void);
 FOUNDATION_EXPORT BOOL GXHubPauseDownload(NSString *profileId, NSError **error);

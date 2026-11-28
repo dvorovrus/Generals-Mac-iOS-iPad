@@ -1,8 +1,16 @@
 #!/usr/bin/env bash
 # GeneralsX @build Codex 27/11/2026 Build the isolated Reforged device runtime.
 # Build the optional Reforged ARM64 device app on a Mac with Xcode, CMake and Ninja.
-# Usage: bash scripts/build/ios/build-reforged-ipados.sh
+# Usage: bash scripts/build/ios/build-reforged-ipados.sh [--hub-runtime]
 set -euo pipefail
+
+hub_runtime=OFF
+case "${1:-}" in
+  --hub-runtime) hub_runtime=ON ;;
+  "") ;;
+  *) echo "Usage: $0 [--hub-runtime]" >&2; exit 2 ;;
+esac
+[[ $# -le 1 ]]
 
 if [[ "$(uname -s)" != Darwin ]]; then
   echo "Reforged device builds require macOS and the Xcode iPhoneOS SDK." >&2
@@ -28,6 +36,12 @@ git -C "$REPO" -c core.autocrlf=false checkout --detach FETCH_HEAD
 [[ "$(git -C "$REPO" rev-parse HEAD)" == "$revision" ]]
 git -C "$REPO" apply --check "$port/ipados.patch"
 git -C "$REPO" apply "$port/ipados.patch"
+targets=(generals zh_overlay)
+if [[ "$hub_runtime" == ON ]]; then
+  git -C "$REPO" apply "$port/hub-runtime.patch"
+  cp "$port"/ReforgedHubRuntime.{h,cpp} "$CODE/Main/"
+  targets=(generals)
+fi
 mkdir "$workspace/vendor-tmp"
 TMPDIR="$workspace/vendor-tmp" ZH_SKIP_ART=1 bash "$CODE/Tools/vendor.sh"
 
@@ -38,18 +52,29 @@ cmake -S "$CODE" -B "$BUILD" -G Ninja \
   -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT="$sdk" \
   -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET="$min_ios" \
   -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXE_LINKER_FLAGS=-Wl,-no_adhoc_codesign \
-  -DZH_HOST_FINGERPRINT="$workspace/build_fingerprint"
-cmake --build "$BUILD" --target generals zh_overlay
+  -DZH_HOST_FINGERPRINT="$workspace/build_fingerprint" -DZH_HUB_RUNTIME="$hub_runtime"
+cmake --build "$BUILD" --target "${targets[@]}"
 
 # GeneralsX @bugfix Codex 27/11/2026 CMake's iOS MACOSX_BUNDLE target places the executable inside generals.app.
 binary="$BUILD/generals.app/generals"
+link_rule='generals[.]app/generals: CXX_EXECUTABLE_LINKER'
+if [[ "$hub_runtime" == ON ]]; then
+  binary="$BUILD/ReforgedRuntime.framework/ReforgedRuntime"
+  link_rule='ReforgedRuntime[.]framework/ReforgedRuntime: CXX_SHARED_LIBRARY_LINKER'
+fi
 if [[ ! -f "$binary" ]]; then
   echo "Expected Reforged iPadOS executable not found: $binary" >&2
   exit 1
 fi
 [[ "$(xcrun lipo -archs "$binary")" == arm64 ]]
 xcrun vtool -show-build "$binary" | awk '$1 == "platform" && $2 == "IOS" { found=1 } END { exit !found }'
-if ! xcrun otool -L "$binary" | awk 'NR > 1 && $1 !~ /^\/(System\/Library\/|usr\/lib\/)/ { bad=1 } END { exit bad }'; then
+if ! xcrun otool -L "$binary" | awk -v hub="$hub_runtime" '
+  NR > 1 && $1 !~ /^\/(System\/Library\/|usr\/lib\/)/ {
+    if (hub == "ON" && $1 == "@rpath/libSDL3.0.dylib") { sdl++; next }
+    if (hub == "ON" && $1 == "@rpath/ReforgedRuntime.framework/ReforgedRuntime") { next }
+    bad=1
+  }
+  END { exit (bad || (hub == "ON" && sdl != 1)) }'; then
   echo "Unexpected dynamic dependency in the Reforged executable." >&2
   exit 1
 fi
@@ -60,8 +85,14 @@ fi
 # Isolate the actual iOS executable rule and normalize its name in an inventory-only
 # copy. Keep all LINK_LIBRARIES values intact and never alter the generated build.
 link_manifest="$workspace/package-link.ninja"
-sed -n '/^build generals\.app\/generals: CXX_EXECUTABLE_LINKER/,/^$/p' "$BUILD/build.ninja" \
-  | sed '1s|^build generals\.app/generals:|build generals:|' > "$link_manifest"
+awk -v rule="$link_rule" '
+  $0 ~ "^build " rule {
+    sub(/^build [^:]+: CXX_(EXECUTABLE|SHARED_LIBRARY)_LINKER/, "build generals: CXX_EXECUTABLE_LINKER")
+    capture=1
+  }
+  capture && NF { print }
+  capture && !NF { capture=0 }
+' "$BUILD/build.ninja" > "$link_manifest"
 if [[ "$(grep -c '^build generals: CXX_EXECUTABLE_LINKER' "$link_manifest" || true)" != 1 ]]; then
   echo "Expected exactly one iOS executable linker rule in $BUILD/build.ninja" >&2
   exit 1
@@ -81,6 +112,23 @@ entries="$(package_license_entries "$license_table" "${library_names[@]}")" || {
   echo "Missing license inventory entries: $entries" >&2
   exit 1
 }
+
+if [[ "$hub_runtime" == ON ]]; then
+  [[ "$(xcrun nm -gjU "$binary")" == _GXReforgedProbeV1 ]]
+  sdl="$BUILD/SDL3/libSDL3.0.dylib"
+  [[ "$(xcrun lipo -archs "$sdl")" == arm64 ]]
+  xcrun otool -D "$sdl" | awk 'NR == 2 && $1 == "@rpath/libSDL3.0.dylib" { found=1 } END { exit !found }'
+  runtime="$workspace/HubRuntime"
+  mkdir -p "$runtime/Licenses"
+  cp -R "${binary%/*}" "$runtime/"
+  cp -L "$sdl" "$runtime/"
+  while IFS= read -r entry; do license_entry "$entry" "$runtime/Licenses"; done <<< "$entries"
+  license_entry sdl3 "$runtime/Licenses"
+  cp "$REPO/NOTICE.md" "$port"/{ipados.patch,hub-runtime.patch,ReforgedHubRuntime.cpp,ReforgedHubRuntime.h} "$runtime/Licenses/"
+  printf 'Upstream source: %s\nRevision: %s\n' "$upstream" "$revision" > "$runtime/Licenses/Source.txt"
+  echo "Unsigned Hub runtime: $runtime"
+  exit 0
+fi
 
 app="$workspace/staging/Reforged-iPad.app"
 mkdir -p "$app/Licenses"

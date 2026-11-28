@@ -15,6 +15,13 @@
 #include <cstdlib>
 #include <cstring>
 
+// GeneralsX @feature Codex 28/11/2026 Reserve Reforged and its case aliases.
+BOOL GXHubIsReforgedProfile(NSString *profileId)
+{
+    return [profileId isKindOfClass:[NSString class]] &&
+        [profileId caseInsensitiveCompare:@"reforged"] == NSOrderedSame;
+}
+
 namespace
 {
 NSString * const GXHubErrorDomain = @"GeneralsXHub";
@@ -431,7 +438,26 @@ BOOL GXHubSkipBytes(NSFileHandle *handle, unsigned long long count, NSError **er
     }
 }
 
-BOOL GXHubInstallTar(NSURL *packageURL, NSDictionary **installedManifest, NSError **error)
+// GeneralsX @feature Codex 28/11/2026 Reserve Reforged for reviewed data releases
+// whose exact archive digest and byte count are pinned in the signed launcher.
+static BOOL GXHubApprovedReforgedRelease(NSDictionary *entry)
+{
+#if defined(GX_EXPERIMENTAL_REFORGED) && defined(GX_REFORGED_DATA_SHA256) && defined(GX_REFORGED_DATA_BYTES)
+    NSString *digest = entry[@"sha256"];
+    NSNumber *size = entry[@"packageBytes"];
+    return [entry[@"profileId"] isEqual:@"reforged"] &&
+        [entry[@"runtime"] isEqual:@"reforged-data-v1"] &&
+        [digest isKindOfClass:[NSString class]] &&
+        [digest caseInsensitiveCompare:@GX_REFORGED_DATA_SHA256] == NSOrderedSame &&
+        [size isKindOfClass:[NSNumber class]] &&
+        [size isEqualToNumber:@(GX_REFORGED_DATA_BYTES)];
+#else
+    (void)entry;
+    return NO;
+#endif
+}
+
+static BOOL GXHubInstallTar(NSURL *packageURL, BOOL reforgedDownload, NSDictionary **installedManifest, NSError **error)
 {
     NSFileHandle *handle = [NSFileHandle fileHandleForReadingFromURL:packageURL error:error];
     if (handle == nil)
@@ -454,6 +480,7 @@ BOOL GXHubInstallTar(NSURL *packageURL, NSDictionary **installedManifest, NSErro
     }
 
     NSDictionary *manifest = nil;
+    NSMutableSet<NSString *> *reforgedNames = reforgedDownload ? [NSMutableSet set] : nil;
     NSUInteger extractedFiles = 0;
     BOOL ok = YES;
 
@@ -493,7 +520,7 @@ BOOL GXHubInstallTar(NSURL *packageURL, NSDictionary **installedManifest, NSErro
 
         if ([name isEqualToString:@"manifest.json"])
         {
-            if (!regular || size == 0 || size > 1024 * 1024)
+            if (!regular || size == 0 || size > 1024 * 1024 || (reforgedDownload && manifest != nil))
             {
                 if (error != nullptr)
                     *error = GXHubError(46, @"Invalid manifest.json entry.");
@@ -509,6 +536,16 @@ BOOL GXHubInstallTar(NSURL *packageURL, NSDictionary **installedManifest, NSErro
             manifest = GXHubParseManifest(manifestData, error);
             if (manifest == nil)
             {
+                ok = NO;
+                break;
+            }
+            NSString *profileId = manifest[@"profileId"];
+            if ((reforgedDownload && (![profileId isEqualToString:@"reforged"] ||
+                ![manifest[@"runtimeAdapter"] isEqual:@"reforged-data-v1"])) ||
+                (!reforgedDownload && GXHubIsReforgedProfile(profileId)))
+            {
+                if (error != nullptr)
+                    *error = GXHubError(55, @"Reforged requires its approved cloud data package.");
                 ok = NO;
                 break;
             }
@@ -535,6 +572,16 @@ BOOL GXHubInstallTar(NSURL *packageURL, NSDictionary **installedManifest, NSErro
             }
 
             NSString *relative = [name substringFromIndex:[@"profile/" length]];
+            if (reforgedDownload && (!regular || size < 16 ||
+                ![relative isEqualToString:relative.lastPathComponent] ||
+                ![relative hasPrefix:@"Reforged"] || ![relative.pathExtension isEqualToString:@"big"] ||
+                [reforgedNames containsObject:relative.lowercaseString]))
+            {
+                if (error != nullptr)
+                    *error = GXHubError(56, @"Reforged accepts only top-level Reforged BIG data archives.");
+                ok = NO;
+                break;
+            }
             if (!GXHubSafeRelativePath(relative))
             {
                 if (error != nullptr)
@@ -561,6 +608,20 @@ BOOL GXHubInstallTar(NSURL *packageURL, NSDictionary **installedManifest, NSErro
                     ok = NO;
                     break;
                 }
+                if (reforgedDownload)
+                {
+                    NSFileHandle *archive = [NSFileHandle fileHandleForReadingAtPath:destination];
+                    NSData *signature = archive ? GXHubReadExact(archive, 4, error) : nil;
+                    [archive closeFile];
+                    if (signature.length != 4 || memcmp(signature.bytes, "BIGF", 4) != 0)
+                    {
+                        if (error != nullptr)
+                            *error = GXHubError(58, @"Reforged resource is missing the BIGF signature.");
+                        ok = NO;
+                        break;
+                    }
+                    [reforgedNames addObject:relative.lowercaseString];
+                }
                 ++extractedFiles;
             }
             else
@@ -570,6 +631,13 @@ BOOL GXHubInstallTar(NSURL *packageURL, NSDictionary **installedManifest, NSErro
                 ok = NO;
                 break;
             }
+        }
+        else if (reforgedDownload)
+        {
+            if (error != nullptr)
+                *error = GXHubError(57, @"Unexpected Reforged package entry.");
+            ok = NO;
+            break;
         }
         else if (regular)
         {
@@ -1015,6 +1083,8 @@ NSArray<NSDictionary<NSString *, id> *> *GXHubCatalogEntries(void)
         NSDictionary *entry = GXHubFlattenRelease(raw, channel);
         if (entry == nil)
             continue;
+        if (GXHubIsReforgedProfile(entry[@"profileId"]) && !GXHubApprovedReforgedRelease(entry))
+            continue;
         if (GXHubSafeId(entry[@"profileId"]) &&
             [entry[@"name"] isKindOfClass:[NSString class]] &&
             [entry[@"version"] isKindOfClass:[NSString class]])
@@ -1141,9 +1211,10 @@ BOOL GXHubRemoveMod(NSString *profileId, NSError **error)
     return ok;
 }
 
-BOOL GXHubInstallPackageAtURL(
+static BOOL GXHubInstallVerifiedPackage(
     NSURL *packageURL,
     NSString *expectedSHA256,
+    BOOL reforgedDownload,
     NSDictionary<NSString *, id> **installedManifest,
     NSError **error)
 {
@@ -1204,7 +1275,16 @@ BOOL GXHubInstallPackageAtURL(
         }
     }
 
-    return GXHubInstallTar(packageURL, installedManifest, error);
+    return GXHubInstallTar(packageURL, reforgedDownload, installedManifest, error);
+}
+
+BOOL GXHubInstallPackageAtURL(
+    NSURL *packageURL,
+    NSString *expectedSHA256,
+    NSDictionary<NSString *, id> **installedManifest,
+    NSError **error)
+{
+    return GXHubInstallVerifiedPackage(packageURL, expectedSHA256, NO, installedManifest, error);
 }
 
 BOOL GXHubDownloadBusy(void)
@@ -1351,6 +1431,13 @@ void GXHubDownloadAndInstallWithProgress(
             completion(nil, error);
         });
     };
+
+    const BOOL reforgedDownload = GXHubIsReforgedProfile(profileId);
+    if (reforgedDownload && !GXHubApprovedReforgedRelease(catalogEntry))
+    {
+        failNow(GXHubError(82, @"This Reforged package is not approved by this Hub build."));
+        return;
+    }
 
     if (GXHubDownloadBusy())
     {
@@ -1538,7 +1625,7 @@ void GXHubDownloadAndInstallWithProgress(
 
         NSError *installError = nil;
         NSDictionary *manifest = nil;
-        BOOL installed = GXHubInstallPackageAtURL(downloadURL, expected, &manifest, &installError);
+        BOOL installed = GXHubInstallVerifiedPackage(downloadURL, expected, reforgedDownload, &manifest, &installError);
         [fm removeItemAtURL:downloadURL error:nil];
         GXHubCompleteRemoteDownload(installed ? manifest : nil, installError);
     }];

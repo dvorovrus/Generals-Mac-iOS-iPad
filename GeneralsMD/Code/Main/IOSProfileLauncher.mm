@@ -13,7 +13,13 @@
 #include <cstring>
 #include <cstdio>
 #include <cmath>
+#include <strings.h>
 #include <unistd.h>
+
+#if defined(GX_EXPERIMENTAL_REFORGED)
+#include "../../../ios/reforged/ReforgedHubRuntime.h"
+#include <dlfcn.h>
+#endif
 
 #ifndef GX_LAUNCHER_COMMIT
 #define GX_LAUNCHER_COMMIT "unknown"
@@ -42,6 +48,40 @@ namespace
 std::atomic<bool> gLauncherFinished(false);
 char gSelectedProfile[64] = "vanilla";
 GeneralsXIOSDiagnosticClearCallback gDiagnosticClearCallback = nullptr;
+
+#if defined(GX_EXPERIMENTAL_REFORGED)
+// GeneralsX @feature Codex 28/11/2026 The runtime comes exclusively from the app bundle.
+NSString *RunReforgedRuntimeProbe()
+{
+    if (![NSThread isMainThread])
+        return @"Run the Reforged check on the UIKit main thread.";
+    if (UIApplication.sharedApplication.applicationState != UIApplicationStateActive)
+        return @"Bring Generals Hub to the foreground to check Reforged.";
+
+    NSBundle *bundle = NSBundle.mainBundle;
+    NSString *binary = [bundle.privateFrameworksPath
+        stringByAppendingPathComponent:@"ReforgedRuntime.framework/ReforgedRuntime"];
+    // Keep the image resident once loaded. Its C++ globals have process lifetime.
+    static void *runtime = binary.length ? dlopen(binary.fileSystemRepresentation, RTLD_NOW | RTLD_LOCAL | RTLD_FIRST) : nullptr;
+    if (!runtime)
+    {
+        const char *details = dlerror();
+        fprintf(stderr, "[REFORGED] runtime load failed: %s\n", details ? details : "missing framework path");
+        return @"Reforged runtime failed to load. See the Hub log for details.";
+    }
+    auto probe = reinterpret_cast<GXReforgedProbeFunctionV1>(dlsym(runtime, "GXReforgedProbeV1"));
+    if (!probe)
+        return @"Reforged runtime probe ABI is unavailable.";
+
+    NSString *retail = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/ReforgedRetail"];
+    char report[1024] = {};
+    probe(retail.fileSystemRepresentation, bundle.bundlePath.fileSystemRepresentation, report, sizeof(report));
+    fprintf(stderr, "[REFORGED] %s\n", report);
+    NSString *result = [NSString stringWithUTF8String:report] ?: @"Reforged runtime returned an unreadable report.";
+    BOOL installed = GXHubProfileInstalled(@"reforged");
+    return [result stringByAppendingString:installed ? @" Hub resources present." : @" Hub resources absent."];
+}
+#endif
 
 NSString *ShortBuildIdentifier(const char *raw)
 {
@@ -186,6 +226,9 @@ unsigned long long DirectorySizeAtPath(NSString *path)
 bool IsSupportedProfile(const char *profile)
 {
     if (profile == nullptr || profile[0] == '\0')
+        return false;
+    // Reforged never enters the legacy engine's -mod path.
+    if (strcasecmp(profile, "reforged") == 0)
         return false;
     const size_t length = strlen(profile);
     if (length >= sizeof(gSelectedProfile))
@@ -789,6 +832,7 @@ void GeneralsXSetIOSDiagnosticClearCallback(GeneralsXIOSDiagnosticClearCallback 
 
         [mods addObject:@{
             @"profileId": profileId,
+            @"runtimeCheckOnly": @(GXHubIsReforgedProfile(profileId)),
             @"name": entry[@"name"] ?: profileId,
             @"description": entry[@"description"] ?: @"",
             @"version": availableVersion,
@@ -822,6 +866,9 @@ void GeneralsXSetIOSDiagnosticClearCallback(GeneralsXIOSDiagnosticClearCallback 
 
     return @{
         @"projectVersion": projectVersion,
+#if defined(GX_EXPERIMENTAL_REFORGED)
+        @"reforgedRuntimeProbe": @YES,
+#endif
         @"build": buildVersion,
         @"engineVersion": [NSString stringWithUTF8String:GX_ENGINE_VERSION] ?: @"unknown",
         @"launcherVersion": [NSString stringWithUTF8String:GX_LAUNCHER_VERSION] ?: @"unknown",
@@ -908,6 +955,10 @@ void GeneralsXSetIOSDiagnosticClearCallback(GeneralsXIOSDiagnosticClearCallback 
 
 - (NSURL *)remoteWebLauncherURL
 {
+#if defined(GX_EXPERIMENTAL_REFORGED)
+    // The bundled launcher exposes the version-matched experimental action.
+    return nil;
+#else
     NSDictionary *catalog = GXHubCatalogDocument();
     NSString *channel = GXHubCatalogChannel();
     NSDictionary *channels = [catalog[@"launcherWeb"] isKindOfClass:[NSDictionary class]]
@@ -940,6 +991,7 @@ void GeneralsXSetIOSDiagnosticClearCallback(GeneralsXIOSDiagnosticClearCallback 
 
     NSURL *url = urlText.length > 0 ? [NSURL URLWithString:urlText] : nil;
     return [url.scheme isEqualToString:@"https"] ? url : nil;
+#endif
 }
 
 - (void)loadBundledWebLauncher
@@ -1066,6 +1118,16 @@ void GeneralsXSetIOSDiagnosticClearCallback(GeneralsXIOSDiagnosticClearCallback 
     if ([action isEqualToString:@"play"])
     {
         NSString *profileId = [payload[@"profileId"] isKindOfClass:[NSString class]] ? payload[@"profileId"] : @"";
+        if (GXHubIsReforgedProfile(profileId))
+        {
+#if defined(GX_EXPERIMENTAL_REFORGED)
+            NSString *report = RunReforgedRuntimeProbe();
+            [self sendWebResponse:requestId result:@{@"report": report} error:nil];
+#else
+            [self sendWebResponse:requestId result:nil error:@"Reforged requires the experimental Hub build."];
+#endif
+            return;
+        }
         BOOL baseInstalled = GXHubProfileInstalled(@"online");
         BOOL baseHealthy = [GXHubProfileIntegrity(@"online")[@"healthy"] boolValue];
         NSDictionary *catalogEntry = profileId.length > 0 ? HubEntryForProfile(profileId) : nil;
@@ -1217,6 +1279,15 @@ void GeneralsXSetIOSDiagnosticClearCallback(GeneralsXIOSDiagnosticClearCallback 
         });
         return;
     }
+
+#if defined(GX_EXPERIMENTAL_REFORGED)
+    if ([action isEqualToString:@"reforgedRuntimeProbe"] && message.frameInfo.mainFrame)
+    {
+        NSString *report = RunReforgedRuntimeProbe();
+        [self sendWebResponse:requestId result:@{@"report": report} error:nil];
+        return;
+    }
+#endif
 
     if ([action isEqualToString:@"diagnostics"])
     {
@@ -1871,7 +1942,8 @@ decidePolicyForNavigationAction:(WKNavigationAction *)navigationAction
 
         if (available)
         {
-            UIButton *play = MakeButton(@"Play", self, @selector(playHubMod:));
+            UIButton *play = MakeButton(GXHubIsReforgedProfile(profileId) ? @"Check runtime" : @"Play",
+                                        self, @selector(playHubMod:));
             play.accessibilityIdentifier = profileId;
             [play.widthAnchor constraintEqualToConstant:130.0].active = YES;
             [actions addArrangedSubview:play];
@@ -2025,6 +2097,13 @@ decidePolicyForNavigationAction:(WKNavigationAction *)navigationAction
 - (void)playHubMod:(UIButton *)sender
 {
     NSString *profileId = sender.accessibilityIdentifier;
+#if defined(GX_EXPERIMENTAL_REFORGED)
+    if (GXHubIsReforgedProfile(profileId))
+    {
+        self.modsStatus.text = RunReforgedRuntimeProbe();
+        return;
+    }
+#endif
     if (profileId.length > 0 && ProfileDirectoryExists(profileId))
         SetSelectedProfile(profileId);
 }

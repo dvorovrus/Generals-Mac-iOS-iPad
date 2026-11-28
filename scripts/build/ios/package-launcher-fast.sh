@@ -1,6 +1,8 @@
 #!/bin/bash
 # Rebuild only the native iOS launcher dylib and inject it into an existing
 # unsigned GeneralsXZH shell IPA. No engine/DXVK/SDL rebuild is performed.
+# GX_REFORGED_HUB_RUNTIME optionally points to the build script's HubRuntime directory.
+# GX_REFORGED_DATA_SHA256 and GX_REFORGED_DATA_BYTES pin a reviewed data-only release.
 set -euo pipefail
 
 if [[ $# -ne 2 ]]; then
@@ -10,6 +12,8 @@ fi
 
 BASE_IPA="$1"
 OUTPUT_IPA="$2"
+REFORGED_RUNTIME="${GX_REFORGED_HUB_RUNTIME:-}"
+REFORGED_FLAGS=()
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "${SCRIPT_DIR}/../../.." && pwd)"
 LAUNCHER_SRC="${PROJECT_ROOT}/GeneralsMD/Code/Main/IOSProfileLauncher.mm"
@@ -35,6 +39,24 @@ test -f "${LAUNCHER_HEADER}" || { echo "ERROR: launcher header not found: ${LAUN
 test -f "${MOD_MANAGER_SRC}" || { echo "ERROR: mod manager source not found: ${MOD_MANAGER_SRC}" >&2; exit 1; }
 test -f "${MOD_MANAGER_HEADER}" || { echo "ERROR: mod manager header not found: ${MOD_MANAGER_HEADER}" >&2; exit 1; }
 
+# GeneralsX @build Codex 28/11/2026 Enable the experimental launcher only with a staged runtime.
+REFORGED_FRAMEWORK="ReforgedRuntime.framework/ReforgedRuntime"
+if [[ -n "$REFORGED_RUNTIME" ]]; then
+  test -f "$REFORGED_RUNTIME/$REFORGED_FRAMEWORK"
+  test -f "$REFORGED_RUNTIME/libSDL3.0.dylib"
+  test -f "$REFORGED_RUNTIME/Licenses/Source.txt"
+  REFORGED_FLAGS=(-DGX_EXPERIMENTAL_REFORGED=1 -Wl,-no_adhoc_codesign)
+fi
+if [[ -n "${GX_REFORGED_DATA_SHA256:-}${GX_REFORGED_DATA_BYTES:-}" ]]; then
+  if [[ -z "$REFORGED_RUNTIME" || ! "${GX_REFORGED_DATA_SHA256:-}" =~ ^[[:xdigit:]]{64}$ ||
+        ! "${GX_REFORGED_DATA_BYTES:-}" =~ ^[1-9][0-9]{0,11}$ ]]; then
+    echo "Reforged data requires a runtime, a 64-digit SHA-256 and a positive byte count." >&2
+    exit 2
+  fi
+  REFORGED_FLAGS+=("-DGX_REFORGED_DATA_SHA256=\"${GX_REFORGED_DATA_SHA256}\""
+                   "-DGX_REFORGED_DATA_BYTES=${GX_REFORGED_DATA_BYTES}ULL")
+fi
+
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 EXTRACTED="${TMP}/ipa"
@@ -51,6 +73,7 @@ echo "    launcher commit: ${LAUNCHER_COMMIT}"
 echo "    engine commit:   ${ENGINE_COMMIT}"
 echo "    base shell run:  ${BASE_SHELL_RUN}"
 xcrun --sdk iphoneos clang++ \
+  "${REFORGED_FLAGS[@]+"${REFORGED_FLAGS[@]}"}" \
   -target arm64-apple-ios16.0 \
   -std=c++17 \
   -fobjc-arc \
@@ -97,6 +120,35 @@ otool -L "${ENGINE}" | grep -q "@rpath/libGeneralsXLauncher.dylib" || {
 
 echo "==> Replacing libGeneralsXLauncher.dylib"
 cp "${LAUNCHER_LIB}" "${TARGET_LIB}"
+if [[ -n "$REFORGED_RUNTIME" ]]; then
+  frameworks="$APP/Frameworks"
+  sdl_id="@rpath/libSDL3.0.dylib"
+  app_bundles=("$EXTRACTED"/Payload/*.app)
+  [[ "${#app_bundles[@]}" == 1 ]]
+  test -f "$frameworks/libSDL3.0.dylib"
+  test ! -e "$frameworks/ReforgedRuntime.framework"
+  test ! -e "$APP/AutoLaunchProfile.txt"
+  xcrun otool -D "$frameworks/libSDL3.0.dylib" | awk -v id="$sdl_id" 'NR == 2 && $1 == id { ok=1 } END { exit !ok }'
+  xcrun otool -D "$REFORGED_RUNTIME/libSDL3.0.dylib" | awk -v id="$sdl_id" 'NR == 2 && $1 == id { ok=1 } END { exit !ok }'
+  [[ "$(xcrun nm -gjU "$REFORGED_RUNTIME/$REFORGED_FRAMEWORK")" == _GXReforgedProbeV1 ]]
+  xcrun otool -L "$REFORGED_RUNTIME/$REFORGED_FRAMEWORK" | awk -v id="$sdl_id" '
+    $1 == id { count++ } END { exit (count != 1) }'
+
+  # Every SDL export used by the shell must still exist in the replacement.
+  # Compare the export sets to cover DXVK/SDL_image as well as the executable.
+  LC_ALL=C xcrun nm -gjU "$frameworks/libSDL3.0.dylib" | LC_ALL=C sort -u > "$TMP/shell-sdl.txt"
+  LC_ALL=C xcrun nm -gjU "$REFORGED_RUNTIME/libSDL3.0.dylib" | LC_ALL=C sort -u > "$TMP/hub-sdl.txt"
+  LC_ALL=C comm -23 "$TMP/shell-sdl.txt" "$TMP/hub-sdl.txt" > "$TMP/missing-sdl.txt"
+  if [[ -s "$TMP/missing-sdl.txt" ]]; then
+    echo "Experimental SDL is missing shell exports:" >&2
+    cat "$TMP/missing-sdl.txt" >&2
+    exit 1
+  fi
+
+  cp "$REFORGED_RUNTIME/libSDL3.0.dylib" "$frameworks/libSDL3.0.dylib"
+  cp -R "$REFORGED_RUNTIME/ReforgedRuntime.framework" "$frameworks/"
+  cp -R "$REFORGED_RUNTIME/Licenses" "$APP/ReforgedLicenses"
+fi
 if [[ -f "${HUB_CATALOG}" ]]; then
   cp "${HUB_CATALOG}" "${APP}/HubCatalog.json"
 fi
@@ -130,6 +182,7 @@ while IFS= read -r dependency; do
 done < <(otool -L "${TARGET_LIB}" | tail -n +2 | awk '{ print $1 }')
 
 mkdir -p "$(dirname "${OUTPUT_IPA}")"
+OUTPUT_IPA="$(cd "$(dirname "${OUTPUT_IPA}")" && pwd)/$(basename "${OUTPUT_IPA}")"
 rm -f "${OUTPUT_IPA}"
 (
   cd "${EXTRACTED}"

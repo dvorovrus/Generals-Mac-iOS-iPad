@@ -1,6 +1,6 @@
 # Experimental Reforged iPadOS build
 
-The opt-in device target builds the Reforged engine as a standalone app with a separate bundle identifier and container. The stable Generals Hub 1.4.15 app continues to launch its existing engine and profiles. The experiment has no entry in the Hub catalog.
+The opt-in Hub build embeds Reforged in the same app and adds a Metal and retail-layout check under **Diagnostics → Check Reforged runtime**. The standalone build remains available as a separate baseline.
 
 ## Source and rendering
 
@@ -10,7 +10,28 @@ The Apple path uses the Reforged SDL3 GPU backend with Metal. Shader generators 
 
 Reforged is GPL-3.0-or-later with EA's Section 7 terms. The bundle includes upstream notices, the port patch, and licenses selected from the libraries on the link line. Keep the matching source, port build scripts, and dependency sources available for any future distribution. [Upstream license](https://github.com/olcayseygan/CnCGeneralsZH-Reforged/blob/2b331b2057577e158de724cb3d2b3fe574752bd2/LICENSE.md) · [Upstream notices](https://github.com/olcayseygan/CnCGeneralsZH-Reforged/blob/2b331b2057577e158de724cb3d2b3fe574752bd2/NOTICE.md)
 
-## Build an unsigned bundle
+## Build the experimental Hub
+
+An isolated [GitHub Actions workflow](../../.github/workflows/build-reforged-hub.yml) builds an unsigned combined Hub IPA when commits are pushed to `feature/reforged-ios` or when manually dispatched. It downloads the published Hub 1.4.15 shell only after verifying its pinned SHA-256, builds the Reforged framework and checks the finished IPA. This does not publish or sign a release.
+
+On macOS with Xcode, the iPhoneOS SDK, CMake, Ninja, Python 3, and the upstream vendor tools, build the runtime and use its printed `HubRuntime` directory when repackaging an unsigned Hub shell.
+
+```sh
+bash scripts/build/ios/build-reforged-ipados.sh --hub-runtime
+GX_REFORGED_HUB_RUNTIME=/absolute/path/to/HubRuntime \
+  bash scripts/build/ios/package-launcher-fast.sh /absolute/path/to/hub-shell.ipa \
+  /absolute/path/to/GeneralsHub-Reforged-experimental.ipa
+```
+
+The framework exposes one versioned C function through a fixed app-bundle path. The shell owns the SDL UIKit bootstrap, and the framework and shell share the pinned SDL dylib. Packaging checks the shared library's install name and exported symbols before replacing the shell's SDL. The runtime initializes and releases an SDL video reference and submits a Metal command buffer. Its retail validator checks the user's authorized installation under `Documents/ReforgedRetail`. The probe leaves the working directory, environment, and existing game settings alone. Installation of this one Hub app requires signing its embedded framework and dylibs along with the app.
+
+### Cloud resources
+
+The existing cloud mod download and installer support a reserved `reforged` profile with catalog field `runtime: reforged-data-v1`. Its archive must use the same value for `runtimeAdapter` in `manifest.json` and hold only top-level `profile/Reforged*.big` resources with the BIGF signature. Use the existing generic gxmod builder on a directory of reviewed resources, then check it with `verify-gxmod.py --package-bytes ... --sha256 ...`. Verify the source and redistribution terms for every input, including any retail-derived art, before approving a package.
+
+An experimental launcher accepts a release only when `GX_REFORGED_DATA_SHA256` and `GX_REFORGED_DATA_BYTES` were provided to the packaging command and exactly match the catalog and download. The installer stages resources in the isolated Hub `Mods/reforged/profile` directory. The runtime check reports their presence and leaves them unopened. The pinned upstream art selection includes retail-derived work and no reviewed archive was available for this change. Catalog version 64 contains no Reforged entry.
+
+## Build the standalone baseline
 
 On macOS with Xcode and the iPhoneOS SDK, CMake, Ninja, Python 3, and upstream's vendor tools available:
 
@@ -24,6 +45,6 @@ At runtime the app expects an authorized retail install copied to its own Files 
 
 ## Validation still required
 
-The first Mac run must compile and link the patched source and vendored dependencies against iPhoneOS. The unsigned build is only the compile and packaging milestone. Device testing still needs to establish Metal shader compilation and presentation, Core Audio and Bink playback, a stock skirmish with its AI and input working, and foreground/background behavior. Hub gestures such as two-finger camera movement still need to be adapted to Reforged's SDL input path and tested.
+Standalone GitHub run [46181253294](https://github.com/dvorovrus/Generals-Mac-iOS-iPad/actions/runs/46181253294) built the unsigned baseline. The combined build still needs an iPhoneOS compile and link, packaging verification, and device testing. Verify repeated checks, returning to the launcher, foreground and background transitions, and legacy DXVK launches after the Reforged check.
 
-Hub dispatch depends on a validated in-process entry point. iPadOS uses one application lifecycle. A future combined app needs one SDL UIKit bootstrap and a single build-compatible SDL implementation, engine symbol and allocator isolation, explicit ownership of windows and save paths, and a return-to-Hub lifecycle verified on device. A runtime framework would need to ship inside the app and be signed with it. The standalone build gives those changes a device baseline and uses a separate app container.
+Gameplay is gated. Upstream's normal startup, archive-loss and error paths can terminate the process, and its standalone entry changes process-wide state. Gameplay needs a recoverable initialization and shutdown path, an isolated Reforged save directory, verified rendering, audio, input and background behavior, and a tested return to Hub.

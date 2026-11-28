@@ -1,0 +1,102 @@
+name: Reforged | Experimental Generals Hub
+on:
+  workflow_dispatch:
+  push:
+    branches: [feature/reforged-ios]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: reforged-hub-experimental-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Prepare iPadOS build tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          brew install cmake ninja pkg-config autoconf automake libtool nasm meson
+
+      # GeneralsX @build ChatGPT 28/11/2026 Keep the known stable Hub shell pinned
+      # by SHA-256, without rebuilding or changing other game profiles.
+      - name: Download verified stable Hub shell
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p inputs logs dist
+          curl -fL --retry 3 \
+            'https://pub-08941af8fe30421ba31f2314049303cb.r2.dev/hub/stable/1.4.15/GeneralsZH-Hub-Online-unsigned.ipa' \
+            -o inputs/GeneralsZH-Hub-Online-unsigned.ipa
+          echo '61f6212c3823f165ac2ffbf5dd093974e766460ab32c3714b3d9478fe8b6573c  inputs/GeneralsZH-Hub-Online-unsigned.ipa' \
+            | shasum -a 256 -c -
+
+      - name: Build embedded Reforged iPadOS runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/build/ios/build-reforged-ipados.sh --hub-runtime \
+            2>&1 | tee logs/reforged-hub-runtime.log
+
+      - name: Package experimental combined Hub IPA
+        shell: bash
+        run: |
+          set -euo pipefail
+          staged="$(find build/reforged-ipados -maxdepth 3 -type d -name HubRuntime -print)"
+          test "$(printf '%s\n' "$staged" | grep -c .)" -eq 1
+          export GX_REFORGED_HUB_RUNTIME="$PWD/$staged"
+          bash scripts/build/ios/package-launcher-fast.sh \
+            inputs/GeneralsZH-Hub-Online-unsigned.ipa \
+            dist/GeneralsHub-Reforged-experimental-unsigned.ipa \
+            2>&1 | tee logs/reforged-hub-package.log
+
+      - name: Verify unsigned experimental IPA
+        shell: bash
+        run: |
+          set -euo pipefail
+          ipa=dist/GeneralsHub-Reforged-experimental-unsigned.ipa
+          test -s "$ipa"
+          unzip -t "$ipa" >/dev/null
+          temp="$(mktemp -d)"
+          trap 'rm -rf "$temp"' EXIT
+          ditto -x -k "$ipa" "$temp"
+          apps="$(find "$temp/Payload" -mindepth 1 -maxdepth 1 -type d -name '*.app' -print)"
+          test "$(printf '%s\n' "$apps" | grep -c .)" -eq 1
+          app="$apps"
+          test -s "$app/Frameworks/ReforgedRuntime.framework/ReforgedRuntime"
+          test -s "$app/Frameworks/libGeneralsXLauncher.dylib"
+          test -s "$app/Frameworks/libSDL3.0.dylib"
+          test -s "$app/Launcher/app.js"
+          test -s "$app/ReforgedLicenses/Source.txt"
+          xcrun lipo -archs "$app/Frameworks/ReforgedRuntime.framework/ReforgedRuntime" | grep -qx arm64
+          xcrun nm -gjU "$app/Frameworks/ReforgedRuntime.framework/ReforgedRuntime" \
+            | grep -qx '_GXReforgedProbeV1'
+          test ! -d "$app/Frameworks/ReforgedRuntime.framework/_CodeSignature"
+          echo 'Experimental combined IPA archive and embedded runtime verified.'
+
+      - name: Upload experimental Hub IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: GeneralsHub-Reforged-experimental-unsigned
+          path: dist/GeneralsHub-Reforged-experimental-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload diagnostic logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Reforged-Hub-build-logs
+          path: logs/
+          if-no-files-found: warn
+          retention-days: 14
