@@ -47,7 +47,7 @@ diff --git a/GeneralsMD/Code/CMakeLists.txt b/GeneralsMD/Code/CMakeLists.txt
 +      "LINKER:-no_adhoc_codesign")
 +
 +    # GeneralsX @build Codex 29/11/2026 Mount the Hub's pinned game-data archive.
-+    target_compile_definitions(gameenginedevice PRIVATE ZH_REFORGED_HUB_ARCHIVE)
++    target_compile_definitions(posixdevice PRIVATE ZH_REFORGED_HUB_ARCHIVE)
 +
 +    add_library(ReforgedEngine SHARED Main/ReforgedEngine.cpp)
 +    set_target_properties(ReforgedEngine PROPERTIES
