@@ -59,7 +59,8 @@ bool gReforgedStarted = false;
 bool gReforgedRunning = false;
 bool gHubFileImportActive = false;
 
-BOOL LinkReforgedRetail(NSString *source, NSString *destination, NSSet *allowlist, NSError **error)
+BOOL LinkReforgedRetail(NSString *source, NSString *destination,
+                       BOOL (^allowed)(NSString *), NSError **error)
 {
     NSFileManager *fm = NSFileManager.defaultManager;
     NSArray<NSString *> *names = [fm contentsOfDirectoryAtPath:source error:error];
@@ -68,13 +69,40 @@ BOOL LinkReforgedRetail(NSString *source, NSString *destination, NSSet *allowlis
     for (NSString *name in names)
     {
         NSString *lower = name.lowercaseString;
-        if (![allowlist containsObject:lower])
+        if (!allowed(lower))
             continue;
         NSString *path = [source stringByAppendingPathComponent:name];
         NSDictionary *attrs = [fm attributesOfItemAtPath:path error:error];
         if (!attrs || ![attrs[NSFileType] isEqual:NSFileTypeRegular] ||
             ![fm createSymbolicLinkAtPath:[destination stringByAppendingPathComponent:lower]
                      withDestinationPath:path error:error])
+            return NO;
+    }
+    return YES;
+}
+
+// GeneralsX @feature Codex 29/11/2026 Keep the original loose movies and effects
+// at their retail paths. Limit each directory to its expected media type.
+BOOL LinkReforgedMedia(NSString *source, NSString *destination, NSError **error)
+{
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSDictionary<NSString *, NSString *> *folders = @{
+        @"Data/Cursors": @"ani", @"Data/English/Movies": @"bik",
+        @"Data/Movies": @"bik", @"Data/WaterPlane": @"tga", @"Data/Scripts": @"scb",
+    };
+    for (NSString *folder in folders)
+    {
+        NSString *original = [source stringByAppendingPathComponent:folder];
+        NSDictionary *attrs = [fm attributesOfItemAtPath:original error:nil];
+        if (![attrs[NSFileType] isEqual:NSFileTypeDirectory])
+            continue;
+        NSString *target = [destination stringByAppendingPathComponent:folder];
+        if (![fm createDirectoryAtPath:target withIntermediateDirectories:YES attributes:nil error:error] ||
+            !LinkReforgedRetail(original, target, ^BOOL(NSString *name) {
+                if ([folder isEqualToString:@"Data/Scripts"])
+                    return [name isEqualToString:@"multiplayerscripts.scb"];
+                return [name.pathExtension isEqualToString:folders[folder]];
+            }, error))
             return NO;
     }
     return YES;
@@ -139,13 +167,14 @@ NSString *RunReforgedBeta(UIWindow *launcherWindow)
         @"Library/Application Support/GeneralsX/Reforged"];
     NSError *error = nil;
 
-    // An explicit retail allowlist excludes Online's loose files, community
+    // An explicit retail allowlist excludes Online's overrides, community
     // patch archives, and other DLC or mods in either directory.
     NSSet *zeroHour = [NSSet setWithArray:@[
-        @"audiozh.big", @"englishzh.big", @"frenchzh.big", @"germanzh.big", @"italianzh.big",
+        @"audiozh.big", @"audioenglishzh.big", @"englishzh.big", @"frenchzh.big", @"germanzh.big", @"italianzh.big",
         @"spanishzh.big", @"koreanzh.big", @"chinesezh.big", @"languagezh.big", @"speechzh.big",
         @"inizh.big", @"mapszh.big", @"music.big", @"musiczh.big", @"patchzh.big",
-        @"patchini.big", @"patchwindow.big", @"patchw3d.big", @"patchstr.big",
+        @"patchdata.big", @"patchini.big", @"patchwindow.big", @"patchw3d.big", @"patchstr.big",
+        @"genseczh.big", @"shaderszh.big",
         @"textureszh.big", @"terrainzh.big", @"w3dzh.big", @"windowzh.big",
         @"w3denglishzh.big", @"w3dfrenchzh.big", @"w3dgermanzh.big", @"w3ditalianzh.big",
         @"w3dspanishzh.big", @"w3dkoreanzh.big", @"w3dchinesezh.big",
@@ -153,9 +182,9 @@ NSString *RunReforgedBeta(UIWindow *launcherWindow)
         @"speechspanishzh.big", @"speechkoreanzh.big", @"speechchinesezh.big",
     ]];
     NSSet *generals = [NSSet setWithArray:@[
-        @"audio.big", @"english.big", @"french.big", @"german.big", @"italian.big",
+        @"audio.big", @"audioenglish.big", @"english.big", @"french.big", @"german.big", @"italian.big",
         @"spanish.big", @"korean.big", @"chinese.big", @"language.big", @"speech.big",
-        @"ini.big", @"maps.big", @"music.big", @"textures.big", @"terrain.big",
+        @"gensec.big", @"ini.big", @"maps.big", @"music.big", @"patch.big", @"textures.big", @"terrain.big",
         @"w3d.big", @"window.big", @"shaders.big", @"w3denglish.big", @"w3dfrench.big",
         @"w3dgerman.big", @"w3ditalian.big", @"w3dspanish.big", @"w3dkorean.big", @"w3dchinese.big",
         @"speechenglish.big", @"speechfrench.big", @"speechgerman.big", @"speechitalian.big",
@@ -163,8 +192,9 @@ NSString *RunReforgedBeta(UIWindow *launcherWindow)
     ]];
     if (![fm createDirectoryAtPath:retailBase withIntermediateDirectories:YES attributes:nil error:&error] ||
         ![fm createDirectoryAtPath:overlay withIntermediateDirectories:NO attributes:nil error:&error] ||
-        !LinkReforgedRetail(online, retail, zeroHour, &error) ||
-        !LinkReforgedRetail(base, retailBase, generals, &error) ||
+        !LinkReforgedRetail(online, retail, ^BOOL(NSString *name) { return [zeroHour containsObject:name]; }, &error) ||
+        !LinkReforgedRetail(base, retailBase, ^BOOL(NSString *name) { return [generals containsObject:name]; }, &error) ||
+        !LinkReforgedMedia(online, retail, &error) || !LinkReforgedMedia(base, retailBase, &error) ||
         ![fm fileExistsAtPath:[retail stringByAppendingPathComponent:@"inizh.big"]] ||
         ![fm fileExistsAtPath:[retailBase stringByAppendingPathComponent:@"textures.big"]] ||
         ![fm createSymbolicLinkAtPath:[overlay stringByAppendingPathComponent:@"ReforgedCore.big"]
