@@ -387,3 +387,89 @@ index ef4c030..333f2b1 100755
 -install_art
 +if [ "${ZH_SKIP_ART:-0}" != 1 ]; then install_art; fi
  step 'everything the build needs is in place'
+diff --git a/GeneralsMD/Code/GameEngine/Include/Common/MiniLog.h b/GeneralsMD/Code/GameEngine/Include/Common/MiniLog.h
+index 49bdc56..21f512c 100644
+--- a/GeneralsMD/Code/GameEngine/Include/Common/MiniLog.h
++++ b/GeneralsMD/Code/GameEngine/Include/Common/MiniLog.h
+@@ -34,15 +34,27 @@
+ #include "Lib/BaseType.h"
+ #include "GameLogic/GameLogic.h"
+ #include <cstdarg>
++#if defined(__APPLE__)
++#include <TargetConditionals.h>
++#endif
+ class LogClass
+ {
+ public:
++#if defined(TARGET_OS_IOS) && TARGET_OS_IOS
++	// GeneralsX @bugfix Codex 29/11/2026 Defer file I/O past framework loading.
++	// The filename must outlive the first log call. Engine callers use literals.
++	constexpr LogClass(const char *fname) : m_fp(nullptr), m_fileName(fname) {}
++#else
+ 	LogClass(const char *fname);
++#endif
+ 	~LogClass();
+ 	void log(const char *fmt, ...);
+ 
+ protected:
+ 	FILE *m_fp;
++#if defined(TARGET_OS_IOS) && TARGET_OS_IOS
++	const char *m_fileName;
++#endif
+ };
+ 
+ #endif // DEBUG_LOGGING
+diff --git a/GeneralsMD/Code/GameEngine/Source/Common/MiniLog.cpp b/GeneralsMD/Code/GameEngine/Source/Common/MiniLog.cpp
+index 2e7d290..e0dc85e 100644
+--- a/GeneralsMD/Code/GameEngine/Source/Common/MiniLog.cpp
++++ b/GeneralsMD/Code/GameEngine/Source/Common/MiniLog.cpp
+@@ -35,7 +35,11 @@
+ 
+ #ifdef DEBUG_LOGGING
+ 
+-LogClass::LogClass(const char *fname)
++#if defined(TARGET_OS_IOS) && TARGET_OS_IOS
++#include <mutex>
++#endif
++
++static FILE *openMiniLog(const char *fname)
+ {
+ 	char buffer[ _MAX_PATH ];
+ #if defined(_WIN32)
+@@ -45,8 +49,14 @@ LogClass::LogClass(const char *fname)
+ #endif
+ 	AsciiString fullPath;
+ 	fullPath.format("%s\\%s", buffer, fname);
+-	m_fp = zh_fopen(fullPath.str(), "wt");
++	return zh_fopen(fullPath.str(), "wt");
++}
++
++#if !defined(TARGET_OS_IOS) || !TARGET_OS_IOS
++LogClass::LogClass(const char *fname) : m_fp(openMiniLog(fname))
++{
+ }
++#endif
+ 
+ LogClass::~LogClass()
+ {
+@@ -58,6 +68,20 @@ LogClass::~LogClass()
+ 
+ void LogClass::log(const char *fmt, ...)
+ {
++#if defined(TARGET_OS_IOS) && TARGET_OS_IOS
++	// GameLogic is installed during engine startup. Earlier calls must do no I/O.
++	if (!TheGameLogic)
++		return;
++
++	// The peer thread can log too. Serialize the open and shared frame state.
++	static std::mutex logMutex;
++	const std::lock_guard<std::mutex> lock(logMutex);
++	if (m_fileName)
++	{
++		m_fp = openMiniLog(m_fileName);
++		m_fileName = nullptr;
++	}
++#endif
+ 	if (!m_fp)
+ 		return;
+ 	static char buf[1024];
