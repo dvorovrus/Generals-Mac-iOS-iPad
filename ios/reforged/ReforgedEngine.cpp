@@ -24,10 +24,12 @@
 #include <cstdio>
 #include <cstdlib>
 #include <exception>
-#include <filesystem>
+#include <cstring>
 #include <string>
 #include <vector>
 #include <fcntl.h>
+#include <limits.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 // GeneralsX @feature Codex 29/11/2026 Supply executable-owned symbols inside the engine image.
@@ -49,13 +51,22 @@ namespace
 CriticalSection unicodeSection, dmaSection, memorySection, logSection;
 bool engineUsed = false;
 
-bool within(const std::filesystem::path &path, const std::filesystem::path &root)
+// Avoid the std::filesystem::path temporary allocated by one C++ runtime and
+// deleted by another inside the already-running Game Hub (iPad SIGABRT +272).
+// POSIX realpath/stat also provide symlink-safe canonical directory validation.
+bool canonicalDirectory(const char *source, char (&resolved)[PATH_MAX])
 {
-    auto part = path.begin();
-    for (auto prefix = root.begin(); prefix != root.end(); ++prefix, ++part)
-        if (part == path.end() || *part != *prefix)
-            return false;
-    return true;
+    if (!source || !realpath(source, resolved))
+        return false;
+    struct stat info = {};
+    return stat(resolved, &info) == 0 && S_ISDIR(info.st_mode);
+}
+
+bool within(const char *path, const char *root)
+{
+    const size_t length = std::strlen(root);
+    return std::strncmp(path, root, length) == 0 &&
+        (path[length] == '\0' || path[length] == '/' || (length == 1 && root[0] == '/'));
 }
 
 struct ScopedProcessState
@@ -65,11 +76,14 @@ struct ScopedProcessState
     bool overlaySet = false;
     bool touchHintSet = false;
     const bool rootWasReadOnly = PosixPath_Root_Read_Only();
-    const bool hadState = std::getenv("ZH_USER_DATA_DIR") != nullptr;
-    const std::string state = hadState ? std::getenv("ZH_USER_DATA_DIR") : "";
+    // Snapshot process settings with libc allocation. std::string temporaries
+    // can trigger mixed-allocator destruction before engine initialization.
+    const char *const oldState = std::getenv("ZH_USER_DATA_DIR");
+    const bool hadState = oldState != nullptr;
+    char *const state = oldState ? strdup(oldState) : nullptr;
     const char *const oldHint = SDL_GetHint(SDL_HINT_TOUCH_MOUSE_EVENTS);
     const bool hadHint = oldHint != nullptr;
-    const std::string hint = hadHint ? oldHint : "";
+    char *const hint = oldHint ? strdup(oldHint) : nullptr;
 
     ~ScopedProcessState()
     {
@@ -86,18 +100,20 @@ struct ScopedProcessState
         }
         if (restoreState)
         {
-            const int result = hadState ? setenv("ZH_USER_DATA_DIR", state.c_str(), 1)
-                                        : unsetenv("ZH_USER_DATA_DIR");
+            const int result = hadState && state ? setenv("ZH_USER_DATA_DIR", state, 1)
+                                                 : unsetenv("ZH_USER_DATA_DIR");
             if (result != 0)
                 std::perror("Reforged: restore state environment");
         }
         if (touchHintSet)
         {
-            if (hadHint)
-                SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, hint.c_str());
+            if (hadHint && hint)
+                SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, hint);
             else
                 SDL_ResetHint(SDL_HINT_TOUCH_MOUSE_EVENTS);
         }
+        std::free(state);
+        std::free(hint);
     }
 };
 }
@@ -127,28 +143,40 @@ extern "C" int GXReforgedRunEngineV1(const char *retailRoot, const char *overlay
 
     try
     {
-        const auto retail = std::filesystem::canonical(retailRoot);
-        const auto overlay = std::filesystem::canonical(overlayRoot);
-        const auto state = std::filesystem::weakly_canonical(stateRoot);
+        char retail[PATH_MAX] = {};
+        char overlay[PATH_MAX] = {};
+        char state[PATH_MAX] = {};
+        if (!canonicalDirectory(retailRoot, retail) || !canonicalDirectory(overlayRoot, overlay) ||
+            !canonicalDirectory(stateRoot, state))
+        {
+            std::snprintf(report, reportSize, "Reforged needs accessible retail, overlay and state directories.");
+            return GX_REFORGED_ENGINE_INVALID_INPUT;
+        }
         if (within(state, retail) || within(retail, state) || within(state, overlay) ||
-            within(overlay, state) || within(retail, overlay) || within(overlay, retail) ||
-            !std::filesystem::is_directory(overlay))
+            within(overlay, state) || within(retail, overlay) || within(overlay, retail))
         {
             std::snprintf(report, reportSize, "Reforged requires three separate directories.");
             return GX_REFORGED_ENGINE_INVALID_INPUT;
         }
-        const PosixInstallCheck check = PosixCheckInstallFolder(retail.string(), { overlay.string() });
+        std::fprintf(stderr, "[REFORGED] POSIX directories validated; checking retail install\n");
+        const PosixInstallCheck check = PosixCheckInstallFolder(retail, { overlay });
         if (check != INSTALL_OK)
         {
-            const std::string reason = PosixInstallCheckMessage(check, retail.string());
+            const std::string reason = PosixInstallCheckMessage(check, retail);
             std::snprintf(report, reportSize, "%s", reason.c_str());
             return GX_REFORGED_ENGINE_INVALID_INPUT;
         }
+        std::fprintf(stderr, "[REFORGED] retail install validated; preparing process state\n");
 
         ScopedProcessState process;
+        if ((process.hadState && !process.state) || (process.hadHint && !process.hint))
+        {
+            std::snprintf(report, reportSize, "Reforged could not snapshot process settings.");
+            return GX_REFORGED_ENGINE_START_FAILED;
+        }
         process.directory = open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-        if (process.directory < 0 || chdir(retail.c_str()) != 0 ||
-            setenv("ZH_USER_DATA_DIR", state.c_str(), 1) != 0)
+        if (process.directory < 0 || chdir(retail) != 0 ||
+            setenv("ZH_USER_DATA_DIR", state, 1) != 0)
         {
             std::snprintf(report, reportSize, "Reforged could not configure the retail or state root.");
             return GX_REFORGED_ENGINE_START_FAILED;
@@ -163,7 +191,8 @@ extern "C" int GXReforgedRunEngineV1(const char *retailRoot, const char *overlay
             return GX_REFORGED_ENGINE_START_FAILED;
         }
 
-        PosixPath_Set_Overlays({ overlay.string() });
+        std::fprintf(stderr, "[REFORGED] state configured; mounting Reforged data\n");
+        PosixPath_Set_Overlays({ overlay });
         process.overlaySet = true;
         PosixPath_Set_Root_Read_Only(true);
         process.touchHintSet = SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "1");
