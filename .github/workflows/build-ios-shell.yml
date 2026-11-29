@@ -2,6 +2,11 @@
 name: Shared | iPad | Engine Shell
 
 on:
+  workflow_call:
+    inputs:
+      reforged-experimental:
+        type: boolean
+        default: false
   workflow_dispatch:
   push:
     branches:
@@ -32,7 +37,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ios-shell-${{ github.ref }}
+  group: ios-shell-${{ github.ref }}-${{ inputs.reforged-experimental || false }}
   cancel-in-progress: true
 
 jobs:
@@ -136,9 +141,16 @@ jobs:
           VCPKG_DEFAULT_TRIPLET: arm64-ios
           CC: clang
           CXX: clang++
+          REFORGED_EXPERIMENTAL: ${{ inputs.reforged-experimental || false }}
         run: |
           mkdir -p logs
-          cmake --preset ios-vulkan-online -DCMAKE_CXX_FLAGS=-ferror-limit=0 2>&1 | tee logs/configure_ios_hub_online.log
+          flags=-ferror-limit=0
+          if [[ "$REFORGED_EXPERIMENTAL" == true ]]; then
+            test "$GITHUB_REF" = refs/heads/feature/reforged-ios || exit 1
+            flags="$flags -DGX_REFORGED_HUB_SYSTEM_NEW"
+            python3 scripts/qa/ios/test-reforged-hub-allocator.py || exit 1
+          fi
+          cmake --preset ios-vulkan-online "-DCMAKE_CXX_FLAGS=$flags" 2>&1 | tee logs/configure_ios_hub_online.log
           test ${PIPESTATUS[0]} -eq 0
 
       - name: Save vcpkg binaries
@@ -181,6 +193,7 @@ jobs:
           GX_BUNDLE_ID: com.dvorov.generalszh.hub
           GX_BUILD_DIR: ${{ github.workspace }}/build/ios-vulkan-online
           GX_BUILD_NUMBER: ${{ github.run_id }}
+          GX_PROJECT_VERSION_OVERRIDE: ${{ inputs.reforged-experimental && '1.4.15' || '' }}
         run: |
           chmod +x scripts/build/ios/package-shell.sh
           ./scripts/build/ios/package-shell.sh

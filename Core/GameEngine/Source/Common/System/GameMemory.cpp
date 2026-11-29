@@ -3433,7 +3433,17 @@ void MemoryPoolFactory::debugMemoryReport(Int flags, Int startCheckpoint, Int en
 // GLOBAL FUNCTIONS
 //-----------------------------------------------------------------------------
 
+#if defined(GX_REFORGED_HUB_SYSTEM_NEW)
+#if !defined(__APPLE__)
+#error The experimental Hub allocator is only supported on Apple platforms
+#endif
+#include <atomic>
+#include <cstdlib>
+#include <new>
+static std::atomic<int> theLinkTester{0};
+#else
 static int theLinkTester = 0;
+#endif
 
 //-----------------------------------------------------------------------------
 void* STLSpecialAlloc::allocate(size_t __n)
@@ -3457,6 +3467,31 @@ void STLSpecialAlloc::deallocate(void* __p, size_t)
 /**
 	overload for global operator new; send requests to TheDynamicMemoryAllocator.
 */
+#if defined(GX_REFORGED_HUB_SYSTEM_NEW)
+// GeneralsX @bugfix Codex 29/11/2026 Keep libc++ allocations compatible with the embedded engine.
+static void *hubSystemNew(size_t size)
+{
+	if (void *p = std::calloc(1, size ? size : 1))
+		return p;
+	throw std::bad_alloc();
+}
+
+static void hubSystemDelete(void *p) noexcept
+{
+	std::free(p);
+}
+
+void *operator new(size_t size) { return hubSystemNew(size); }
+void *operator new[](size_t size) { return hubSystemNew(size); }
+void *operator new(size_t size, const char *, int) { return hubSystemNew(size); }
+void *operator new[](size_t size, const char *, int) { return hubSystemNew(size); }
+void operator delete(void *p) noexcept { hubSystemDelete(p); }
+void operator delete[](void *p) noexcept { hubSystemDelete(p); }
+void operator delete(void *p, size_t) noexcept { hubSystemDelete(p); }
+void operator delete[](void *p, size_t) noexcept { hubSystemDelete(p); }
+void operator delete(void *p, const char *, int) { hubSystemDelete(p); }
+void operator delete[](void *p, const char *, int) { hubSystemDelete(p); }
+#else
 void *operator new(size_t size)
 {
 	++theLinkTester;
@@ -3558,7 +3593,8 @@ void operator delete[](void * p, const char *, int)
 }
 
 //-----------------------------------------------------------------------------
-// C++17 aligned operator new/delete — required on non-Windows platforms where
+#endif // GX_REFORGED_HUB_SYSTEM_NEW
+// C++17 aligned operator new/delete - required on non-Windows platforms where
 // third-party libraries (e.g. openal-soft) allocate over-aligned types (>8 bytes).
 // The game pool allocator only guarantees MEM_BOUND_ALIGNMENT (4-byte), so SSE
 // movaps instructions in library constructors crash on pool-allocated memory.
@@ -4024,6 +4060,9 @@ void operator delete[](void *p, size_t, std::align_val_t) noexcept
 #endif // !_WIN32
 
 //-----------------------------------------------------------------------------
+#if defined(GX_REFORGED_HUB_SYSTEM_NEW) && defined(MEMORYPOOL_OVERRIDE_MALLOC)
+#error The experimental Hub requires the system C allocator
+#endif
 #ifdef MEMORYPOOL_OVERRIDE_MALLOC
 void *calloc(size_t a, size_t b)
 {
@@ -4097,6 +4136,7 @@ void initMemoryManager()
 		}
 	}
 
+#if !defined(GX_REFORGED_HUB_SYSTEM_NEW)
 	char* linktest;
 
 	theLinkTester = 0;
@@ -4126,6 +4166,7 @@ void initMemoryManager()
 	{
 		DEBUG_CRASH(("Wrong operator new/delete linked in! Fix this..."));
 	}
+#endif
 
 	theMainInitFlag = true;
 

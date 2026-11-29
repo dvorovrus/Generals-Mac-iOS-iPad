@@ -68,7 +68,7 @@ APP="${OUT_DIR}/${APP_NAME}.app"
 
 PLIST="${APP}/Info.plist"
 if [[ -f "${PLIST}" ]]; then
-  /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${PROJECT_VERSION}" "${PLIST}"
+  /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${GX_PROJECT_VERSION_OVERRIDE:-${PROJECT_VERSION}}" "${PLIST}"
   /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${BUILD_NUMBER}" "${PLIST}"
 fi
 
