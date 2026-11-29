@@ -10,6 +10,11 @@
 #include "Platform/RenderTypes.h"
 #include "Common/CriticalSection.h"
 #include "Common/Debug.h"
+// ReforgedEngine and gameengine must agree on RELEASE_DEBUG_LOGGING.
+// Without it, DEBUG_INIT is a no-op and GameMain raises a modal dialog.
+#if !defined(RELEASE_DEBUG_LOGGING) && !defined(_DEBUG) && !defined(_INTERNAL)
+#error ReforgedEngine requires RELEASE_DEBUG_LOGGING in a Release Hub build
+#endif
 #include "Common/EarlyOptions.h"
 #include "Common/GameEngine.h"
 #include "Common/GameMemory.h"
@@ -204,6 +209,13 @@ extern "C" int GXReforgedRunEngineV1(const char *retailRoot, const char *overlay
         TheDebugLogCriticalSection = &logSection;
         initMemoryManager();
         DEBUG_INIT(DEBUG_FLAGS_DEFAULT);
+        if (DebugGetFlags() == 0)
+        {
+            std::fprintf(stderr, "[REFORGED] ERROR: DebugInit did not initialize logger\n");
+            std::snprintf(report, reportSize, "Reforged debug logging initialization failed.");
+            return GX_REFORGED_ENGINE_START_FAILED;
+        }
+        std::fprintf(stderr, "[REFORGED] debug logging initialized (flags=%d)\n", DebugGetFlags());
         TheVersion = NEW Version;
         TheVersion->setVersion(VERSION_MAJOR, VERSION_MINOR, VERSION_BUILDNUM, VERSION_LOCALBUILDNUM,
             AsciiString(VERSION_BUILDUSER), AsciiString(VERSION_BUILDLOC),

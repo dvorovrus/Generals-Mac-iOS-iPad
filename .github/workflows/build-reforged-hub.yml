@@ -1,11 +1,17 @@
 name: Reforged | Experimental Generals Hub
 on:
   workflow_dispatch:
+    inputs:
+      rebuild_shell:
+        description: "Rebuild allocator-compatible Hub shell (slow)"
+        type: boolean
+        default: false
   push:
     branches: [feature/reforged-ios]
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: reforged-hub-experimental-${{ github.ref }}
@@ -13,14 +19,15 @@ concurrency:
 
 jobs:
   shell:
-    if: github.ref == 'refs/heads/feature/reforged-ios'
+    # System-new-compatible shell is pinned below for fast Reforged-only builds.
+    if: github.ref == 'refs/heads/feature/reforged-ios' && inputs.rebuild_shell == true
     uses: ./.github/workflows/build-ios-shell.yml
     with:
       reforged-experimental: true
 
   build:
-    if: github.ref == 'refs/heads/feature/reforged-ios'
     needs: shell
+    if: ${{ always() && github.ref == 'refs/heads/feature/reforged-ios' && (needs.shell.result == 'success' || needs.shell.result == 'skipped') }}
     runs-on: macos-latest
     timeout-minutes: 150
     steps:
@@ -41,12 +48,30 @@ jobs:
           xcrun --sdk iphoneos --show-sdk-version
           brew install cmake ninja pkg-config autoconf automake libtool nasm meson
 
-      # GeneralsX @build Codex 29/11/2026 Use the allocator-compatible shell from this run.
-      - name: Download experimental Hub shell
+      # Use a fresh shell only when explicitly rebuilding the Hub core.
+      - name: Download rebuilt experimental Hub shell
+        if: needs.shell.result == 'success'
         uses: actions/download-artifact@v4
         with:
           name: GeneralsXZH-launcher-unsigned
           path: inputs
+
+      # Use the previously successful allocator-compatible experimental shell.
+      # Do not fall back to the stable R2 Hub: that core has incompatible new/delete.
+      - name: Reuse verified experimental Hub shell
+        if: needs.shell.result == 'skipped'
+        uses: actions/download-artifact@v4
+        with:
+          name: GeneralsXZH-launcher-unsigned
+          run-id: 46283673753
+          github-token: ${{ github.token }}
+          path: inputs
+
+      - name: Validate reused shell SHA-256
+        if: needs.shell.result == 'skipped'
+        shell: bash
+        run: |
+          echo '3bb183e031502a1337855f2f9a801fcc840bc118a10665efb50018d0eaec3038  inputs/GeneralsXZH-launcher-unsigned.ipa' | shasum -a 256 -c -
 
       - name: Build Reforged iPadOS engine and diagnostics
         shell: bash

@@ -63,8 +63,11 @@ SDKROOT="$(xcrun --sdk macosx --show-sdk-path)" xcrun --sdk macosx clang++ -std=
 cmake -S "$CODE" -B "$BUILD" -G Ninja \
   -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT="$sdk" \
   -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET="$min_ios" \
-  -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXE_LINKER_FLAGS=-Wl,-no_adhoc_codesign \
+  -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DCMAKE_EXE_LINKER_FLAGS=-Wl,-no_adhoc_codesign \
   -DZH_HOST_FINGERPRINT="$workspace/build_fingerprint" -DZH_HUB_RUNTIME="$hub_runtime"
+if [[ "$hub_runtime" == ON ]]; then
+  python3 "$root/scripts/qa/ios/test-reforged-debug-init.py" "$BUILD/compile_commands.json"
+fi
 cmake --build "$BUILD" --target "${targets[@]}"
 
 # GeneralsX @bugfix Codex 27/11/2026 CMake's iOS MACOSX_BUNDLE target places the executable inside generals.app.

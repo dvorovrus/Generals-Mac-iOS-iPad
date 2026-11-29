@@ -26,7 +26,7 @@ diff --git a/GeneralsMD/Code/CMakeLists.txt b/GeneralsMD/Code/CMakeLists.txt
  
    # miniaudio: one C file.  Its own CMakeLists builds extras and examples this does not want.
    # It opens the platform's audio libraries at run time by default, so the static library needs
-@@ -2220,6 +2237,47 @@
+@@ -2220,6 +2237,52 @@
      target_compile_definitions(sdldevice PRIVATE ZH_WINDOW_ICON)
    endif()
  
@@ -56,6 +56,11 @@ diff --git a/GeneralsMD/Code/CMakeLists.txt b/GeneralsMD/Code/CMakeLists.txt
 +      BUILD_WITH_INSTALL_NAME_DIR ON INSTALL_NAME_DIR "@rpath"
 +      BUILD_WITH_INSTALL_RPATH ON INSTALL_RPATH "@loader_path/..")
 +    target_include_directories(ReforgedEngine PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/Main ${GENERATED})
++    # The gameengine has RELEASE_DEBUG_LOGGING in Release, so its entry must
++    # have the SAME flag: otherwise DEBUG_INIT silently compiles to no-op.
++    if(RELEASE_DEBUG_LOGGING)
++      target_compile_definitions(ReforgedEngine PRIVATE RELEASE_DEBUG_LOGGING)
++    endif()
 +    target_link_libraries(ReforgedEngine PRIVATE sdldevice installroot)
 +    target_link_options(ReforgedEngine PRIVATE
 +      "LINKER:-exported_symbol,_GXReforgedRunEngineV1"
