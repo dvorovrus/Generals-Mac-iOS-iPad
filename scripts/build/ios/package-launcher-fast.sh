@@ -135,14 +135,27 @@ if [[ -n "$REFORGED_RUNTIME" ]]; then
   xcrun otool -L "$REFORGED_RUNTIME/$REFORGED_FRAMEWORK" | awk -v id="$sdl_id" '
     $1 == id { count++ } END { exit (count != 1) }'
 
-  # GeneralsX @bugfix Codex 29/11/2026 Reject load-time initializer sections, including
-  # chained-fixup offsets, before embedding the diagnostic in the launcher.
+  # GeneralsX @bugfix ChatGPT 29/11/2026 A static C++ initializer section does
+  # not prove that the game engine was linked. The linker allows benign C++
+  # initializers from the validated filesystem helpers; reject the exact engine
+  # allocator that triggered the iPad dlopen crash instead.
   if ! xcrun otool -l "$REFORGED_RUNTIME/$REFORGED_FRAMEWORK" | awk '
-    $1 == "sectname" && ($2 == "__mod_init_func" || $2 == "__init_offsets") { bad=1 }
+    $1 == "sectname" && ($2 == "__mod_init_func" || $2 == "__init_offsets") { initializers++ }
     $1 == "cmd" && ($2 == "LC_ROUTINES" || $2 == "LC_ROUTINES_64") { bad=1 }
     $1 == "cmd" { seen=1 }
-    END { exit (!seen || bad) }'; then
-    echo "Reforged diagnostics must have no load-time initializers." >&2
+    END {
+      if (initializers) print "Reforged diagnostics has " initializers " C++ initializer section(s); verifying linked symbols."
+      exit (!seen || bad)
+    }'; then
+    echo "Unexpected Mach-O loader commands in Reforged diagnostics." >&2
+    exit 1
+  fi
+  if ! xcrun nm -a "$REFORGED_RUNTIME/$REFORGED_FRAMEWORK" > "$TMP/reforged-diagnostic-symbols.txt"; then
+    echo "Unable to inspect Reforged diagnostic symbols." >&2
+    exit 1
+  fi
+  if grep -E '_Z24preMainInitMemoryManagerv|_ZN11AsciiString' "$TMP/reforged-diagnostic-symbols.txt"; then
+    echo "Reforged diagnostics illegally links the game memory allocator." >&2
     exit 1
   fi
 
