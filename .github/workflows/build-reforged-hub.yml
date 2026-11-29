@@ -61,6 +61,9 @@ jobs:
           staged="$(find build/reforged-ipados -maxdepth 3 -type d -name HubRuntime -print)"
           test "$(printf '%s\n' "$staged" | grep -c .)" -eq 1
           export GX_REFORGED_HUB_RUNTIME="$PWD/$staged"
+          # Keep the shell's bundle ID and use a higher build so the beta can
+          # replace the installed Hub without removing its data container.
+          export GX_BUILD_NUMBER="$GITHUB_RUN_ID"
           export GX_REFORGED_DATA_SHA256="737fb132a8ba109bf9145c864fdbe90cf64deb77f581c0fdc3c57e4bca526ceb"
           export GX_REFORGED_DATA_BYTES="208281600"
           bash scripts/build/ios/package-launcher-fast.sh \
@@ -81,6 +84,10 @@ jobs:
           apps="$(find "$temp/Payload" -mindepth 1 -maxdepth 1 -type d -name '*.app' -print)"
           test "$(printf '%s\n' "$apps" | grep -c .)" -eq 1
           app="$apps"
+          test "$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")" = 'com.dvorov.generalszh.hub'
+          test "$(plutil -extract CFBundleShortVersionString raw "$app/Info.plist")" = '1.4.15'
+          test "$(plutil -extract CFBundleVersion raw "$app/Info.plist")" = "$GITHUB_RUN_ID"
+          test "$GITHUB_RUN_ID" -gt 37494996231
           test -s "$app/Frameworks/ReforgedDiagnostics.framework/ReforgedDiagnostics"
           test -s "$app/Frameworks/ReforgedEngine.framework/ReforgedEngine"
           test ! -e "$app/Frameworks/ReforgedRuntime.framework"
