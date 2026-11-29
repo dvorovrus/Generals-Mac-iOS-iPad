@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <dlfcn.h>
+#include <filesystem>
 #include <string>
 
 // GeneralsX @feature Codex 29/11/2026 Exercise the engine image in a dedicated UIKit host.
@@ -25,6 +26,15 @@ int main(int, char **)
     const std::string state = std::string(home) + "/Library/Application Support/Reforged Engine Harness";
     const std::string overlay = std::string(bundle) + "/Overlay";
     const std::string enginePath = std::string(bundle) + "/Frameworks/ReforgedEngine.framework/ReforgedEngine";
+    // GeneralsX @bugfix Codex 29/11/2026 Prepare the state directory for first launch, as the Hub does.
+    std::error_code stateError;
+    std::filesystem::create_directories(state, stateError);
+    if (stateError)
+    {
+        std::fprintf(stderr, "Reforged: could not create the harness state directory: %s\n",
+                     stateError.message().c_str());
+        return GX_REFORGED_ENGINE_START_FAILED;
+    }
     char report[1024] = {};
     // Keep the image loaded through process exit. Engine statics and callbacks may outlive GameMain.
     void *engine = dlopen(enginePath.c_str(), RTLD_NOW | RTLD_LOCAL | RTLD_FIRST);

@@ -8,8 +8,8 @@ extern "C" {
 
 // GeneralsX @feature Codex 29/11/2026 Experimental, single-use engine entry.
 // The caller owns SDL's UIKit bootstrap and must call on its main thread, before
-// any other engine starts. Paths are absolute, borrowed for the duration of the
-// call. The caller must leave the image loaded and restart the process before
+// any other engine starts. Paths refer to existing absolute directories and are
+// borrowed for the duration of the call. The caller must leave the image loaded and restart the process before
 // starting another game. Fatal legacy errors can still terminate the process.
 enum GXReforgedEngineResultV1
 {
