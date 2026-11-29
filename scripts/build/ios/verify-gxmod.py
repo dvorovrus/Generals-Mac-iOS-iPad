@@ -4,6 +4,8 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
+import struct
 import sys
 import tarfile
 from pathlib import Path, PurePosixPath
@@ -25,6 +27,33 @@ def sha256(path: str) -> str:
         for chunk in iter(lambda: f.read(4 * 1024 * 1024), b""):
             h.update(chunk)
     return h.hexdigest()
+
+
+# GeneralsX @build Codex 29/11/2026 Verify the BIG directory before pinning a beta release.
+def verify_reforged_big(resource, member: tarfile.TarInfo) -> None:
+    magic, total, directory = struct.unpack("<4sI8s", resource.read(16))
+    count, data_start = struct.unpack(">II", directory)
+    if (magic != b"BIGF" or total != member.size or total > 0x7fffffff
+            or not 16 <= data_start <= total or not 1 <= count <= (data_start - 16) // 10):
+        fail(f"invalid BIGF header: {member.name}")
+
+    seen = set()
+    for _ in range(count):
+        if resource.tell() + 10 > data_start:
+            fail(f"truncated BIGF directory: {member.name}")
+        offset, size = struct.unpack(">II", resource.read(8))
+        limit = min(260, data_start - resource.tell())
+        name, terminator, _ = resource.read(limit).partition(b"\0")
+        if not terminator:
+            fail(f"invalid BIGF filename: {member.name}")
+        resource.seek(-(limit - len(name) - 1), 1)
+        name = name.replace(b"\\", b"/").lower()
+        if (any(part in {b"", b".", b".."} for part in name.split(b"/"))
+                or b":" in name or not name.isascii() or name in seen
+                or name.endswith((b".exe", b".dll", b".dylib", b".so", b".big"))
+                or not data_start <= offset <= total or size > total - offset):
+            fail(f"invalid BIGF directory entry: {member.name}")
+        seen.add(name)
 
 
 def main() -> None:
@@ -65,19 +94,19 @@ def main() -> None:
         profile_files = [m for m in members if m.isfile() and m.name.startswith("profile/")]
         # GeneralsX @build Codex 28/11/2026 Mirror the Hub's Reforged import rules.
         if str(manifest["profileId"]).lower() == "reforged":
-            if manifest["profileId"] != "reforged" or manifest.get("runtimeAdapter") != "reforged-data-v1":
-                fail("invalid Reforged profile or runtime adapter")
+            if (manifest["profileId"] != "reforged" or manifest.get("runtimeAdapter") != "reforged-data-v1"
+                    or manifest.get("channel") != "beta"):
+                fail("invalid Reforged profile, runtime adapter or channel")
             if not profile_files or len(profile_files) != len(members) - 1:
                 fail("Reforged packages require only manifest.json and BIG resources")
             seen = set()
             for member in profile_files:
                 name = member.name.removeprefix("profile/")
-                if ("/" in name or "\\" in name or not name.startswith("Reforged")
-                        or not name.endswith(".big") or member.size < 16 or name.lower() in seen):
+                if (len(name) > 63 or not re.fullmatch(r"Reforged[A-Za-z0-9._-]*\.big", name)
+                        or member.size < 16 or name.lower() in seen):
                     fail(f"invalid Reforged resource path or size: {member.name}")
                 with tar.extractfile(member) as resource:
-                    if resource.read(4) != b"BIGF":
-                        fail(f"missing BIGF signature: {member.name}")
+                    verify_reforged_big(resource, member)
                 seen.add(name.lower())
 
         if len(profile_files) != int(manifest["profileFiles"]):

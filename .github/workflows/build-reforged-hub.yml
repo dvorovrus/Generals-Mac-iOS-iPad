@@ -21,8 +21,10 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Test Reforged dependency policy
-        run: python3 scripts/qa/ios/test-reforged-images.py
+      - name: Test Reforged image and data package policies
+        run: |
+          python3 scripts/qa/ios/test-reforged-images.py
+          python3 scripts/qa/ios/test-reforged-gxmod.py
 
       - name: Prepare iPadOS build tools
         shell: bash

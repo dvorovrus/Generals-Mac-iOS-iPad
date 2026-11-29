@@ -33,7 +33,7 @@ The diagnostics build allows only the `installroot`, `wwlib`, and `wwdebug` stat
 
 ### Cloud resources
 
-The existing cloud mod download and installer support a reserved `reforged` profile with catalog field `runtime: reforged-data-v1`. Its archive must use the same value for `runtimeAdapter` in `manifest.json` and hold only top-level `profile/Reforged*.big` resources with the BIGF signature. Use the existing generic gxmod builder on a directory of reviewed resources, then check it with `verify-gxmod.py --package-bytes ... --sha256 ...`. Verify the source and redistribution terms for every input, including any retail-derived art, before approving a package.
+The existing cloud mod download and installer support a reserved `reforged` profile in the beta catalog with field `runtime: reforged-data-v1`. Its manifest must use the same value for `runtimeAdapter` and set `channel` to `beta`. The package may contain only the manifest and top-level `profile/Reforged*.big` archives. The Hub checks the BIGF header and the offline verifier checks member names and ranges. Use the existing generic gxmod builder with `--channel beta` on a directory of reviewed resources, then check it with `verify-gxmod.py --package-bytes ... --sha256 ...`. Verify the source and redistribution terms for every input, including any retail-derived art, before approving a package.
 
 An experimental launcher accepts a release only when `GX_REFORGED_DATA_SHA256` and `GX_REFORGED_DATA_BYTES` were provided to the packaging command and exactly match the catalog and download. The installer stages resources in the isolated Hub `Mods/reforged/profile` directory. The runtime check reports their presence and leaves them unopened. The pinned upstream art selection includes retail-derived work and no reviewed archive was available for this change. Catalog version 64 contains no Reforged entry.
 
@@ -63,7 +63,7 @@ The standalone CI workflow has an engine-harness matrix job configured to produc
 
 ## Device validation
 
-Standalone GitHub run [46181253294](https://github.com/dvorovrus/Generals-Mac-iOS-iPad/actions/runs/46181253294) built the earlier unsigned baseline. Hub run [46249202940](https://github.com/dvorovrus/Generals-Mac-iOS-iPad/actions/runs/46249202940) built and verified the diagnostics IPA at `51834b542`. The iPad owner reported a successful Metal probe, a recognized Online retail layout, and a Zero Hour + Online match that they ended manually. The allocator and log changes still need an iPhoneOS engine build and device run.
+Standalone GitHub run [46181253294](https://github.com/dvorovrus/Generals-Mac-iOS-iPad/actions/runs/46181253294) built the earlier unsigned baseline. Hub run [46249202940](https://github.com/dvorovrus/Generals-Mac-iOS-iPad/actions/runs/46249202940) built and verified the diagnostics IPA at `51834b542`. The iPad owner reported a successful Metal probe, a recognized Online retail layout, and a Zero Hour + Online match that they ended manually. Baseline run [46262561798](https://github.com/dvorovrus/Generals-Mac-iOS-iPad/actions/runs/46262561798) built the standalone and engine-harness IPAs. The engine still needs device validation in the Hub.
 
 1. Sign the experimental IPA with the same bundle ID and signing identity used for the installed Hub. Install it as an update so it can access the same app container.
 2. Open **Diagnostics → Check Reforged graphics** with the installed Online data in place. Record the Metal result, layout result and data source. Repeat after backgrounding and foregrounding the app.

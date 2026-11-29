@@ -3,6 +3,7 @@
 #if defined(TARGET_OS_IPHONE) && TARGET_OS_IPHONE
 
 #import <CommonCrypto/CommonDigest.h>
+#import <CoreFoundation/CFByteOrder.h>
 #import <dispatch/dispatch.h>
 
 #ifndef GX_PROJECT_VERSION
@@ -446,6 +447,8 @@ static BOOL GXHubApprovedReforgedRelease(NSDictionary *entry)
     NSString *digest = entry[@"sha256"];
     NSNumber *size = entry[@"packageBytes"];
     return [entry[@"profileId"] isEqual:@"reforged"] &&
+        [GXHubCatalogChannel() isEqualToString:@"beta"] &&
+        [entry[@"channel"] isEqual:@"beta"] &&
         [entry[@"runtime"] isEqual:@"reforged-data-v1"] &&
         [digest isKindOfClass:[NSString class]] &&
         [digest caseInsensitiveCompare:@GX_REFORGED_DATA_SHA256] == NSOrderedSame &&
@@ -541,7 +544,8 @@ static BOOL GXHubInstallTar(NSURL *packageURL, BOOL reforgedDownload, NSDictiona
             }
             NSString *profileId = manifest[@"profileId"];
             if ((reforgedDownload && (![profileId isEqualToString:@"reforged"] ||
-                ![manifest[@"runtimeAdapter"] isEqual:@"reforged-data-v1"])) ||
+                ![manifest[@"runtimeAdapter"] isEqual:@"reforged-data-v1"] ||
+                ![manifest[@"channel"] isEqual:@"beta"])) ||
                 (!reforgedDownload && GXHubIsReforgedProfile(profileId)))
             {
                 if (error != nullptr)
@@ -573,7 +577,7 @@ static BOOL GXHubInstallTar(NSURL *packageURL, BOOL reforgedDownload, NSDictiona
 
             NSString *relative = [name substringFromIndex:[@"profile/" length]];
             if (reforgedDownload && (!regular || size < 16 ||
-                ![relative isEqualToString:relative.lastPathComponent] ||
+                !GXHubSafeId(relative) ||
                 ![relative hasPrefix:@"Reforged"] || ![relative.pathExtension isEqualToString:@"big"] ||
                 [reforgedNames containsObject:relative.lowercaseString]))
             {
@@ -611,12 +615,20 @@ static BOOL GXHubInstallTar(NSURL *packageURL, BOOL reforgedDownload, NSDictiona
                 if (reforgedDownload)
                 {
                     NSFileHandle *archive = [NSFileHandle fileHandleForReadingAtPath:destination];
-                    NSData *signature = archive ? GXHubReadExact(archive, 4, error) : nil;
+                    NSData *header = archive ? GXHubReadExact(archive, 16, error) : nil;
                     [archive closeFile];
-                    if (signature.length != 4 || memcmp(signature.bytes, "BIGF", 4) != 0)
+                    // GeneralsX @bugfix Codex 29/11/2026 Check BIGF bounds before accepting a pinned resource.
+                    uint32_t fields[4] = {};
+                    if (header.length == sizeof(fields))
+                        memcpy(fields, header.bytes, sizeof(fields));
+                    const uint32_t count = CFSwapInt32BigToHost(fields[2]);
+                    const uint32_t dataStart = CFSwapInt32BigToHost(fields[3]);
+                    if (memcmp(fields, "BIGF", 4) != 0 || size > INT32_MAX ||
+                        CFSwapInt32LittleToHost(fields[1]) != size || dataStart < sizeof(fields) ||
+                        dataStart > size || count == 0 || count > (dataStart - sizeof(fields)) / 10)
                     {
                         if (error != nullptr)
-                            *error = GXHubError(58, @"Reforged resource is missing the BIGF signature.");
+                            *error = GXHubError(58, @"Reforged resource has an invalid BIGF header.");
                         ok = NO;
                         break;
                     }
