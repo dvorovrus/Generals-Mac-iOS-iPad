@@ -32,9 +32,9 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p logs
-          args=()
-          if [[ "${{ matrix.mode }}" == engine-harness ]]; then args+=(--engine-candidate); fi
-          bash scripts/build/ios/build-reforged-ipados.sh "${args[@]}" 2>&1 | tee logs/reforged-build.log
+          set --
+          if [[ "${{ matrix.mode }}" == engine-harness ]]; then set -- --engine-candidate; fi
+          bash scripts/build/ios/build-reforged-ipados.sh "$@" 2>&1 | tee logs/reforged-build.log
           if [[ "${{ matrix.mode }}" == engine-harness ]]; then
             cp build/reforged-ipados/run.*/engine-images.json logs/
           fi
