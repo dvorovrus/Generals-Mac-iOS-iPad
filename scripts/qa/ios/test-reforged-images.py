@@ -8,6 +8,8 @@ audit = runpy.run_path(str(Path(__file__).resolve().parents[2] /
                            "build/ios/verify-reforged-images.py"))
 inspect = audit["inspect_load_commands"]
 DIAGNOSTICS = audit["DIAGNOSTICS"]
+ENGINE = audit["ENGINE"]
+HARNESS = audit["HARNESS"]
 SDL = audit["SDL"]
 
 
@@ -67,10 +69,59 @@ class DependencyAuditTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unexpected runpaths"):
             inspect(output, DIAGNOSTICS)
 
+    def test_engine_candidate_and_its_uikit_host(self):
+        engine = (("LC_ID_DYLIB", f"@rpath/{ENGINE}"), ("LC_RPATH", "@loader_path/.."),
+                  self.sdl_dependency)
+        host = (("LC_MAIN", ""), ("LC_LOAD_DYLINKER", "/usr/lib/dyld"),
+                ("LC_RPATH", "@executable_path/Frameworks"), self.sdl_dependency)
+        self.assertEqual(inspect(image_output(*engine), ENGINE)["installName"], f"@rpath/{ENGINE}")
+        self.assertIsNone(inspect(image_output(*host), HARNESS)["installName"])
+        with self.assertRaisesRegex(ValueError, "expected one UIKit process entry"):
+            inspect(image_output(*host[1:]), HARNESS)
+        with self.assertRaisesRegex(ValueError, "unexpected private dependencies"):
+            inspect(image_output(*host, ("LC_LOAD_DYLIB", f"@rpath/{ENGINE}")), HARNESS)
+        for forbidden in ("LC_MAIN", "LC_CODE_SIGNATURE"):
+            with self.subTest(forbidden=forbidden), self.assertRaises(ValueError):
+                inspect(image_output(*engine, (forbidden, "")), ENGINE)
+        with self.assertRaisesRegex(ValueError, "non-interposing"):
+            inspect(image_output(*engine) + "\nLoad command 3\n cmd LC_SEGMENT_64\n sectname __interpose",
+                    ENGINE)
+
+    def test_candidate_requires_the_real_game_entry_and_only_the_v1_export(self):
+        def tool_output(tool, flag, binary):
+            if tool == "lipo":
+                return "arm64\n"
+            if tool == "vtool":
+                return "platform IOS\n"
+            if tool == "otool":
+                if binary.endswith("ReforgedEngine"):
+                    return image_output(("LC_ID_DYLIB", f"@rpath/{ENGINE}"),
+                                        ("LC_RPATH", "@loader_path/.."), self.sdl_dependency)
+                return image_output(("LC_ID_DYLIB", f"@rpath/{SDL}"))
+            return exports if flag == "-gjU" else symbols
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            engine = root / ENGINE
+            engine.parent.mkdir()
+            engine.write_bytes(b"engine fixture")
+            (root / SDL).write_bytes(b"SDL fixture")
+            with patch.dict(audit["audit"].__globals__, xcrun=tool_output):
+                exports = "_GXReforgedRunEngineV1\n"
+                symbols = "0000000000001000 t __Z8GameMainiPPc\n"
+                self.assertIn(ENGINE, audit["audit"](root, ENGINE))
+                symbols = "                 U __Z8GameMainiPPc\n"
+                with self.assertRaisesRegex(ValueError, "linked game entry"):
+                    audit["audit"](root, ENGINE)
+                exports += "_SDL_main\n"
+                with self.assertRaisesRegex(ValueError, "unexpected exports"):
+                    audit["audit"](root, ENGINE)
+
     def test_app_policy_rejects_assets_and_legacy_runtime(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            for name in ("GameData", "Profiles", "INIZH.BIG", "mod.exe", "ReforgedRuntime.framework"):
+            for name in ("GameData", "Profiles", "INIZH.BIG", "mod.exe",
+                         "ReforgedRuntime.framework", "ReforgedEngine.framework", HARNESS):
                 with self.subTest(name=name):
                     path = root / name
                     path.touch()

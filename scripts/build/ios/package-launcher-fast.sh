@@ -129,6 +129,7 @@ if [[ -n "$REFORGED_RUNTIME" ]]; then
   test -f "$frameworks/libSDL3.0.dylib"
   test ! -e "$frameworks/ReforgedDiagnostics.framework"
   test ! -e "$frameworks/ReforgedRuntime.framework"
+  test ! -e "$frameworks/ReforgedEngine.framework"
   test ! -e "$APP/AutoLaunchProfile.txt"
   xcrun otool -D "$frameworks/libSDL3.0.dylib" | awk -v id="$sdl_id" 'NR == 2 && $1 == id { ok=1 } END { exit !ok }'
   # GeneralsX @build Codex 29/11/2026 Stage only the known framework files

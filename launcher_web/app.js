@@ -825,6 +825,16 @@ playButton.addEventListener("click", async () => {
   }
 
   try {
+    // GeneralsX @bugfix Codex 29/11/2026 Use the diagnostics action explicitly.
+    if (profile?.runtimeCheckOnly) {
+      if (!nativeState?.reforgedRuntimeProbe) {
+        showToast("This Hub build cannot start Reforged gameplay.");
+        return;
+      }
+      const result = await nativeRequest("reforgedRuntimeProbe");
+      showToast(result.report);
+      return;
+    }
     const result = await nativeRequest("play", { profileId });
     showToast(result?.report || `Starting ${activeCard.dataset.title}…`);
   } catch (error) {

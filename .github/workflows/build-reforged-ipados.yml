@@ -12,6 +12,10 @@ jobs:
   build:
     runs-on: macos-latest
     timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [standalone, engine-harness]
     steps:
       - uses: actions/checkout@v6
         with:
@@ -28,29 +32,52 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p logs
-          bash scripts/build/ios/build-reforged-ipados.sh 2>&1 | tee logs/reforged-build.log
+          args=()
+          if [[ "${{ matrix.mode }}" == engine-harness ]]; then args+=(--engine-candidate); fi
+          bash scripts/build/ios/build-reforged-ipados.sh "${args[@]}" 2>&1 | tee logs/reforged-build.log
+          if [[ "${{ matrix.mode }}" == engine-harness ]]; then
+            cp build/reforged-ipados/run.*/engine-images.json logs/
+          fi
       - name: Package unsigned IPA
         shell: bash
         run: |
           set -euo pipefail
-          app="$(find build/reforged-ipados -maxdepth 2 -type d -name Reforged-iPad.app -print)"
-          test -n "$app"
-          test -d "$app"
+          if [[ "${{ matrix.mode }}" == engine-harness ]]; then
+            bundle=ReforgedEngineHarness.app
+            ipa=ReforgedEngineHarness-unsigned.ipa
+          else
+            bundle=Reforged-iPad.app
+            ipa=Reforged-iPad-unsigned.ipa
+          fi
+          # GeneralsX @build Codex 29/11/2026 Support the runner's system Bash.
+          shopt -s nullglob
+          apps=(build/reforged-ipados/run.*/"$bundle")
+          test "${#apps[@]}" -eq 1
+          test -d "${apps[0]}"
           mkdir -p dist/Payload
-          ditto "$app" dist/Payload/Reforged-iPad.app
-          (cd dist && zip -qry Reforged-iPad-unsigned.ipa Payload)
-          unzip -t dist/Reforged-iPad-unsigned.ipa
+          ditto "${apps[0]}" "dist/Payload/$bundle"
+          (cd dist && zip -qry "$ipa" Payload)
+          unzip -t "dist/$ipa" >/dev/null
       - name: Upload unsigned IPA
+        if: matrix.mode == 'standalone'
         uses: actions/upload-artifact@v4
         with:
           name: Reforged-iPad-unsigned
           path: dist/Reforged-iPad-unsigned.ipa
           if-no-files-found: error
+      # GeneralsX @build ChatGPT 29/11/2026 Preserve a signable test app without replacing the live Hub.
+      - name: Upload unsigned engine harness IPA
+        if: matrix.mode == 'engine-harness'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ReforgedEngineHarness-unsigned
+          path: dist/ReforgedEngineHarness-unsigned.ipa
+          if-no-files-found: error
       - name: Upload build logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Reforged-iPad-build-logs
+          name: Reforged-iPad-build-logs-${{ matrix.mode }}
           path: |
             logs/
             build/reforged-ipados/run.*/device/CMakeFiles/CMakeConfigureLog.yaml

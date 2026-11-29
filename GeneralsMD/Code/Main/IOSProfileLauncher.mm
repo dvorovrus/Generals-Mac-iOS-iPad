@@ -1144,14 +1144,10 @@ void GeneralsXSetIOSDiagnosticClearCallback(GeneralsXIOSDiagnosticClearCallback 
     if ([action isEqualToString:@"play"])
     {
         NSString *profileId = [payload[@"profileId"] isKindOfClass:[NSString class]] ? payload[@"profileId"] : @"";
+        // GeneralsX @bugfix Codex 29/11/2026 Keep diagnostics out of the gameplay action.
         if (GXHubIsReforgedProfile(profileId))
         {
-#if defined(GX_EXPERIMENTAL_REFORGED)
-            NSString *report = RunReforgedRuntimeProbe();
-            [self sendWebResponse:requestId result:@{@"report": report} error:nil];
-#else
-            [self sendWebResponse:requestId result:nil error:@"Reforged requires the experimental Hub build."];
-#endif
+            [self sendWebResponse:requestId result:nil error:@"This Hub build cannot start Reforged gameplay."];
             return;
         }
         BOOL baseInstalled = GXHubProfileInstalled(@"online");
@@ -2123,13 +2119,15 @@ decidePolicyForNavigationAction:(WKNavigationAction *)navigationAction
 - (void)playHubMod:(UIButton *)sender
 {
     NSString *profileId = sender.accessibilityIdentifier;
-#if defined(GX_EXPERIMENTAL_REFORGED)
     if (GXHubIsReforgedProfile(profileId))
     {
+#if defined(GX_EXPERIMENTAL_REFORGED)
         self.modsStatus.text = RunReforgedRuntimeProbe();
+#else
+        self.modsStatus.text = @"This Hub build cannot start Reforged gameplay.";
+#endif
         return;
     }
-#endif
     if (profileId.length > 0 && ProfileDirectoryExists(profileId))
         SetSelectedProfile(profileId);
 }

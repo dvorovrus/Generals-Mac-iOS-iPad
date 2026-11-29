@@ -26,7 +26,7 @@ diff --git a/GeneralsMD/Code/CMakeLists.txt b/GeneralsMD/Code/CMakeLists.txt
  
    # miniaudio: one C file.  Its own CMakeLists builds extras and examples this does not want.
    # It opens the platform's audio libraries at run time by default, so the static library needs
-@@ -2220,6 +2237,23 @@
+@@ -2220,6 +2237,46 @@
      target_compile_definitions(sdldevice PRIVATE ZH_WINDOW_ICON)
    endif()
  
@@ -45,6 +45,29 @@ diff --git a/GeneralsMD/Code/CMakeLists.txt b/GeneralsMD/Code/CMakeLists.txt
 +    target_link_options(ReforgedDiagnostics PRIVATE
 +      "LINKER:-exported_symbol,_GXReforgedProbeV1"
 +      "LINKER:-no_adhoc_codesign")
++
++    # GeneralsX @build Codex 29/11/2026 Link the actual game for a separate device harness.
++    # Keep it outside the Hub package until startup and re-entry are recoverable.
++    add_library(ReforgedEngine SHARED Main/ReforgedEngine.cpp)
++    set_target_properties(ReforgedEngine PROPERTIES
++      CXX_STANDARD 17 FRAMEWORK TRUE
++      MACOSX_FRAMEWORK_IDENTIFIER org.generalsx.hub.reforged-engine
++      BUILD_WITH_INSTALL_NAME_DIR ON INSTALL_NAME_DIR "@rpath"
++      BUILD_WITH_INSTALL_RPATH ON INSTALL_RPATH "@loader_path/..")
++    target_include_directories(ReforgedEngine PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/Main ${GENERATED})
++    target_link_libraries(ReforgedEngine PRIVATE sdldevice installroot)
++    target_link_options(ReforgedEngine PRIVATE
++      "LINKER:-exported_symbol,_GXReforgedRunEngineV1"
++      "LINKER:-no_adhoc_codesign")
++
++    add_executable(ReforgedEngineHarness MACOSX_BUNDLE Main/ReforgedEngineHarness.cpp)
++    set_target_properties(ReforgedEngineHarness PROPERTIES
++      CXX_STANDARD 17
++      BUILD_WITH_INSTALL_RPATH ON INSTALL_RPATH "@executable_path/Frameworks")
++    target_link_libraries(ReforgedEngineHarness PRIVATE SDL3::SDL3-shared)
++    add_dependencies(ReforgedEngineHarness ReforgedEngine)
++    target_link_options(ReforgedEngineHarness PRIVATE "LINKER:-no_adhoc_codesign")
++
 +  endif()
 +
    add_executable(generals ${CMAKE_CURRENT_SOURCE_DIR}/Main/PosixMain.cpp)

@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
 # GeneralsX @build Codex 27/11/2026 Build the isolated Reforged device runtime.
 # Build the optional Reforged ARM64 device app on a Mac with Xcode, CMake and Ninja.
-# Usage: bash scripts/build/ios/build-reforged-ipados.sh [--hub-runtime]
+# Usage: bash scripts/build/ios/build-reforged-ipados.sh [--hub-runtime|--engine-candidate]
 set -euo pipefail
 
 hub_runtime=OFF
+engine_candidate=OFF
 case "${1:-}" in
   --hub-runtime) hub_runtime=ON ;;
+  --engine-candidate) hub_runtime=ON; engine_candidate=ON ;;
   "") ;;
-  *) echo "Usage: $0 [--hub-runtime]" >&2; exit 2 ;;
+  *) echo "Usage: $0 [--hub-runtime|--engine-candidate]" >&2; exit 2 ;;
 esac
 [[ $# -le 1 ]]
 
@@ -41,6 +43,10 @@ if [[ "$hub_runtime" == ON ]]; then
   git -C "$REPO" apply "$port/hub-runtime.patch"
   cp "$port"/ReforgedHubRuntime.{h,cpp} "$CODE/Main/"
   targets=(ReforgedDiagnostics)
+  cp "$port"/{ReforgedEngine.h,ReforgedEngine.cpp,ReforgedEngineHarness.cpp} "$CODE/Main/"
+  if [[ "$engine_candidate" == ON ]]; then
+    targets=(ReforgedEngineHarness zh_overlay)
+  fi
 fi
 mkdir "$workspace/vendor-tmp"
 TMPDIR="$workspace/vendor-tmp" ZH_SKIP_ART=1 bash "$CODE/Tools/vendor.sh"
@@ -58,7 +64,10 @@ cmake --build "$BUILD" --target "${targets[@]}"
 # GeneralsX @bugfix Codex 27/11/2026 CMake's iOS MACOSX_BUNDLE target places the executable inside generals.app.
 binary="$BUILD/generals.app/generals"
 link_rule='generals[.]app/generals: CXX_EXECUTABLE_LINKER'
-if [[ "$hub_runtime" == ON ]]; then
+if [[ "$engine_candidate" == ON ]]; then
+  binary="$BUILD/ReforgedEngine.framework/ReforgedEngine"
+  link_rule='ReforgedEngine[.]framework/ReforgedEngine: CXX_SHARED_LIBRARY_LINKER'
+elif [[ "$hub_runtime" == ON ]]; then
   binary="$BUILD/ReforgedDiagnostics.framework/ReforgedDiagnostics"
   link_rule='ReforgedDiagnostics[.]framework/ReforgedDiagnostics: CXX_SHARED_LIBRARY_LINKER'
 fi
@@ -107,6 +116,32 @@ entries="$(package_license_entries "$license_table" "${library_names[@]}")" || {
   echo "Missing license inventory entries: $entries" >&2
   exit 1
 }
+
+# GeneralsX @build Codex 29/11/2026 Stage the actual engine for an isolated harness.
+if [[ "$engine_candidate" == ON ]]; then
+  candidate="$workspace/staging/ReforgedEngineHarness.app"
+  mkdir -p "$candidate/Frameworks" "$candidate/Licenses"
+  cp "$BUILD/ReforgedEngineHarness.app/ReforgedEngineHarness" "$candidate/ReforgedEngineHarness"
+  cp "$port/Info.plist" "$candidate/Info.plist"
+  plutil -replace CFBundleExecutable -string ReforgedEngineHarness "$candidate/Info.plist"
+  plutil -replace CFBundleIdentifier -string org.generalsx.reforged.engine-harness "$candidate/Info.plist"
+  plutil -replace CFBundleDisplayName -string "Reforged Engine Harness" "$candidate/Info.plist"
+  plutil -lint "$candidate/Info.plist"
+  plutil -lint "${binary%/*}/Info.plist"
+  cp -R "${binary%/*}" "$candidate/Frameworks/"
+  cp -L "$BUILD/SDL3/libSDL3.0.dylib" "$candidate/Frameworks/"
+  test -d "$BUILD/overlay"
+  cp -R "$BUILD/overlay" "$candidate/Overlay"
+  python3 "$root/scripts/build/ios/verify-reforged-images.py" --engine-candidate "$candidate" \
+    | tee "$workspace/engine-images.json"
+  while IFS= read -r entry; do license_entry "$entry" "$candidate/Licenses"; done <<< "$entries"
+  license_entry sdl3 "$candidate/Licenses"
+  cp "$REPO/NOTICE.md" "$port"/{ipados.patch,hub-runtime.patch,ReforgedEngine.cpp,ReforgedEngine.h,ReforgedEngineHarness.cpp} "$candidate/Licenses/"
+  printf 'Upstream source: %s\nRevision: %s\n' "$upstream" "$revision" > "$candidate/Licenses/Source.txt"
+  mv "$candidate" "$workspace/ReforgedEngineHarness.app"
+  echo "Unsigned engine harness: $workspace/ReforgedEngineHarness.app"
+  exit 0
+fi
 
 if [[ "$hub_runtime" == ON ]]; then
   # GeneralsX @bugfix Codex 29/11/2026 Limit the diagnostic to the retail validator's
