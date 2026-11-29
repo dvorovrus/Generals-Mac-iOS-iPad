@@ -11,7 +11,7 @@ TMP="$(mktemp -d)"
 trap 'rm -rf "${TMP}"' EXIT
 
 mkdir -p "${DEST}"
-if [[ -f "${DEST}/arial.ttf" && -f "${DEST}/arialbold.ttf" && -f "${DEST}/couriernew.ttf" && -f "${DEST}/timesnewroman.ttf" ]]; then
+if [[ -f "${DEST}/arial.ttf" && -f "${DEST}/arialbold.ttf" && -f "${DEST}/couriernew.ttf" && -f "${DEST}/timesnewroman.ttf" && -f "${DEST}/OFL.txt" ]]; then
     echo "Fonts already staged at ${DEST}"
     exit 0
 fi
@@ -31,4 +31,11 @@ cp "${SRC}/LiberationSans-Regular.ttf"   "${DEST}/arial.ttf"
 cp "${SRC}/LiberationSans-Bold.ttf"      "${DEST}/arialbold.ttf"
 cp "${SRC}/LiberationMono-Regular.ttf"   "${DEST}/couriernew.ttf"
 cp "${SRC}/LiberationSerif-Regular.ttf"  "${DEST}/timesnewroman.ttf"
+# Preserve the SIL Open Font License alongside the redistributable fonts.
+license="$(find "${TMP}" -type f \( -iname 'LICENSE' -o -iname 'OFL.txt' -o -iname 'LICENSE.txt' \) -print -quit)"
+if [[ -z "$license" ]] || ! grep -qi 'SIL OPEN FONT LICENSE' "$license"; then
+    echo "ERROR: the Liberation font license was not found in the verified archive" >&2
+    exit 1
+fi
+cp "$license" "${DEST}/OFL.txt"
 echo "==> Staged $(ls "${DEST}" | wc -l | tr -d ' ') fonts at ${DEST}"

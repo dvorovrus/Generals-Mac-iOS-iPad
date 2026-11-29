@@ -119,6 +119,22 @@ ENGINE="${APP}/GeneralsXZH"
 TARGET_LIB="${APP}/Frameworks/libGeneralsXLauncher.dylib"
 test -f "${ENGINE}" || { echo "ERROR: GeneralsXZH executable missing from base shell" >&2; exit 1; }
 test -d "${APP}/Frameworks" || { echo "ERROR: Frameworks directory missing from base shell" >&2; exit 1; }
+
+# Fonts are not in the standalone Hub shell or retail .big archives. iPadOS has no
+# macOS Supplemental Arial.ttf, so without these every GUI label is invisible.
+if [[ -n "$REFORGED_RUNTIME" ]]; then
+  font_source="${GX_REFORGED_FONTS:-${HOME}/GeneralsX/ios-staging/fonts}"
+  font_destination="$APP/ReforgedFonts"
+  mkdir -p "$font_destination"
+  for font in arial.ttf arialbold.ttf couriernew.ttf timesnewroman.ttf OFL.txt; do
+    test -s "$font_source/$font" || {
+      echo "ERROR: missing required Reforged font or license $font in $font_source" >&2
+      exit 1
+    }
+    cp "$font_source/$font" "$font_destination/$font"
+  done
+fi
+
 otool -L "${ENGINE}" | grep -q "@rpath/libGeneralsXLauncher.dylib" || {
   echo "ERROR: base engine is not linked to @rpath/libGeneralsXLauncher.dylib" >&2
   exit 1

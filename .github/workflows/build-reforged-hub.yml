@@ -39,6 +39,7 @@ jobs:
         run: |
           python3 scripts/qa/ios/test-reforged-images.py
           python3 scripts/qa/ios/test-reforged-gxmod.py
+          python3 scripts/qa/ios/test-reforged-fonts.py --self-test
 
       - name: Prepare iPadOS build tools
         shell: bash
@@ -47,6 +48,13 @@ jobs:
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
           brew install cmake ninja pkg-config autoconf automake libtool nasm meson
+
+      - name: Stage bundled Reforged iPad fonts
+        env:
+          GX_FONTS: ${{ github.workspace }}/build/reforged-fonts
+        run: |
+          bash scripts/build/ios/stage-fonts.sh
+          python3 scripts/qa/ios/test-reforged-fonts.py --verify-staged "$GX_FONTS"
 
       # Use a fresh shell only when explicitly rebuilding the Hub core.
       - name: Download rebuilt experimental Hub shell
@@ -83,6 +91,8 @@ jobs:
 
       - name: Package experimental combined Hub IPA
         shell: bash
+        env:
+          GX_REFORGED_FONTS: ${{ github.workspace }}/build/reforged-fonts
         run: |
           set -euo pipefail
           staged="$(find build/reforged-ipados -maxdepth 3 -type d -name HubRuntime -print)"
@@ -117,6 +127,9 @@ jobs:
           test "$GITHUB_RUN_ID" -gt 37494996231
           test -s "$app/Frameworks/ReforgedDiagnostics.framework/ReforgedDiagnostics"
           test -s "$app/Frameworks/ReforgedEngine.framework/ReforgedEngine"
+          for font in arial.ttf arialbold.ttf couriernew.ttf timesnewroman.ttf OFL.txt; do
+            test -s "$app/ReforgedFonts/$font"
+          done
           test ! -e "$app/Frameworks/ReforgedRuntime.framework"
           test -s "$app/Frameworks/libGeneralsXLauncher.dylib"
           test -s "$app/Frameworks/libSDL3.0.dylib"

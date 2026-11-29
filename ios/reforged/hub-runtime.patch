@@ -96,3 +96,69 @@ diff --git a/GeneralsMD/Code/GameEngineDevice/Source/Win32Device/Common/Win32BIG
 +	}
 +#endif
  }
+diff --git a/GeneralsMD/Code/Libraries/Source/WWVegas/WW3D2/glyphrasteriser.cpp b/GeneralsMD/Code/Libraries/Source/WWVegas/WW3D2/glyphrasteriser.cpp
+--- a/GeneralsMD/Code/Libraries/Source/WWVegas/WW3D2/glyphrasteriser.cpp
++++ b/GeneralsMD/Code/Libraries/Source/WWVegas/WW3D2/glyphrasteriser.cpp
+@@ -36,6 +36,10 @@
+ #define ZH_GLYPHS_FONTCONFIG 1
+ #endif
+ 
++#if defined(__APPLE__)
++#include <TargetConditionals.h>
++#endif
++
+ #include <math.h>
+ #include <stdio.h>
+ #include <string.h>
+@@ -271,6 +275,43 @@
+ 	metricsFace = s.gdiMetrics;
+ 	return fontconfigFile( s.linuxFamily, bold, path, fileIsBold );
+ #else
++#if defined(TARGET_OS_IOS) && TARGET_OS_IOS
++	// iPadOS cannot read macOS's /System/Library/Fonts/Supplemental.
++	// The experimental Hub links its bundled, SIL-OFL Liberation faces into
++	// the isolated retail view under fonts/. No network access is needed.
++	const bool serif = strcasecmp( s.face, "Times New Roman" ) == 0;
++	const bool mono = strcasecmp( s.face, "Courier New" ) == 0
++		|| strcasecmp( s.face, "Courier" ) == 0
++		|| strcasecmp( s.face, "FixedSys" ) == 0;
++	const char *regular = serif ? "fonts/timesnewroman.ttf"
++		: mono ? "fonts/couriernew.ttf" : "fonts/arial.ttf";
++	const char *boldPath = serif || mono ? NULL : "fonts/arialbold.ttf";
++	if (bold && boldPath != NULL && fileExists( boldPath ))
++	{
++		path = boldPath;
++		fileIsBold = true;
++		return true;
++	}
++	if (fileExists( regular ))
++	{
++		path = regular;
++		fileIsBold = false;
++		return true;
++	}
++	if (fileExists( "fonts/arial.ttf" ))
++	{
++		path = "fonts/arial.ttf";
++		fileIsBold = false;
++		return true;
++	}
++	static bool saidMissing = false;
++	if (!saidMissing)
++	{
++		fprintf( stderr, "[REFORGED-FONTS] Missing bundled iPad fonts under retail/fonts/; UI text will not render\n" );
++		saidMissing = true;
++	}
++	return false;
++#else
+ 	const char *directory = "/System/Library/Fonts/Supplemental/";
+ 	if (bold && s.macBold != NULL && fileExists( (std::string( directory ) + s.macBold).c_str() ))
+ 	{
+@@ -281,6 +322,7 @@
+ 	path = std::string( directory ) + s.macRegular;
+ 	fileIsBold = false;
+ 	return fileExists( path.c_str() );
++#endif // iPadOS bundled fonts vs macOS Supplemental fonts
+ #endif
+ }
+ 

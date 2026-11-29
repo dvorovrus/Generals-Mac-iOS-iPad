@@ -165,6 +165,14 @@ NSString *RunReforgedBeta(UIWindow *launcherWindow)
     NSString *overlay = [view stringByAppendingPathComponent:@"Overlay"];
     NSString *state = [NSHomeDirectory() stringByAppendingPathComponent:
         @"Library/Application Support/GeneralsX/Reforged"];
+    // Reforged FreeType resolves its font faces from retail/fonts on iPadOS.
+    // Ship Liberation fonts inside this experimental IPA, never in retail data.
+    NSString *fonts = [NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"ReforgedFonts"];
+    for (NSString *name in @[@"arial.ttf", @"arialbold.ttf", @"timesnewroman.ttf", @"couriernew.ttf", @"OFL.txt"])
+    {
+        if (![fm fileExistsAtPath:[fonts stringByAppendingPathComponent:name]])
+            return [NSString stringWithFormat:@"Reforged iPad font %@ is missing. Install the latest experimental Hub IPA.", name];
+    }
     NSError *error = nil;
 
     // An explicit retail allowlist excludes Online's overrides, community
@@ -192,6 +200,8 @@ NSString *RunReforgedBeta(UIWindow *launcherWindow)
     ]];
     if (![fm createDirectoryAtPath:retailBase withIntermediateDirectories:YES attributes:nil error:&error] ||
         ![fm createDirectoryAtPath:overlay withIntermediateDirectories:NO attributes:nil error:&error] ||
+        ![fm createSymbolicLinkAtPath:[retail stringByAppendingPathComponent:@"fonts"]
+                 withDestinationPath:fonts error:&error] ||
         !LinkReforgedRetail(online, retail, ^BOOL(NSString *name) { return [zeroHour containsObject:name]; }, &error) ||
         !LinkReforgedRetail(base, retailBase, ^BOOL(NSString *name) { return [generals containsObject:name]; }, &error) ||
         !LinkReforgedMedia(online, retail, &error) || !LinkReforgedMedia(base, retailBase, &error) ||
