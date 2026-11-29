@@ -47,7 +47,7 @@ int main()
 
     const std::string raw = std::filesystem::current_path().string() + "/././././././././././././.";
     auto canonical = std::filesystem::canonical(raw.c_str());
-    assert(canonical == std::filesystem::current_path());
+    assert(canonical == std::filesystem::canonical(std::filesystem::current_path()));
 }
 """, encoding="utf-8")
     compiler = os.environ.get("CXX", "clang++")
