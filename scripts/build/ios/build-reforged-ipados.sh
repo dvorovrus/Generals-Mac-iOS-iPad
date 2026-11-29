@@ -68,15 +68,10 @@ if [[ ! -f "$binary" ]]; then
 fi
 [[ "$(xcrun lipo -archs "$binary")" == arm64 ]]
 xcrun vtool -show-build "$binary" | awk '$1 == "platform" && $2 == "IOS" { found=1 } END { exit !found }'
-if ! xcrun otool -L "$binary" | awk -v hub="$hub_runtime" '
-  NR > 1 && $1 !~ /^\/(System\/Library\/|usr\/lib\/)/ {
-    if (hub == "ON" && $1 == "@rpath/libSDL3.0.dylib") { sdl++; next }
-    if (hub == "ON" && $1 == "@rpath/ReforgedDiagnostics.framework/ReforgedDiagnostics") { next }
-    bad=1
-  }
-  END { exit (bad || (hub == "ON" && sdl != 1)) }'; then
-  echo "Unexpected dynamic dependency in the Reforged binary." >&2
-  exit 1
+if [[ "$hub_runtime" != ON ]]; then
+  xcrun otool -L "$binary" | awk '
+    NR > 1 && $1 !~ /^\/(System\/Library\/|usr\/lib\/)/ { bad=1 }
+    END { exit (NR < 2 || bad) }'
 fi
 
 # Use upstream's link-line license inventory so every static dependency is covered.
@@ -122,14 +117,13 @@ if [[ "$hub_runtime" == ON ]]; then
       *) echo "Unexpected static library in Reforged diagnostics: $library" >&2; exit 1 ;;
     esac
   done
-  [[ "$(xcrun nm -gjU "$binary")" == _GXReforgedProbeV1 ]]
   sdl="$BUILD/SDL3/libSDL3.0.dylib"
-  [[ "$(xcrun lipo -archs "$sdl")" == arm64 ]]
-  xcrun otool -D "$sdl" | awk 'NR == 2 && $1 == "@rpath/libSDL3.0.dylib" { found=1 } END { exit !found }'
   runtime="$workspace/HubRuntime"
   mkdir -p "$runtime/Licenses"
   cp -R "${binary%/*}" "$runtime/"
   cp -L "$sdl" "$runtime/"
+  python3 "$root/scripts/build/ios/verify-reforged-images.py" "$runtime" \
+    | tee "$workspace/diagnostic-images.json"
   while IFS= read -r entry; do license_entry "$entry" "$runtime/Licenses"; done <<< "$entries"
   license_entry sdl3 "$runtime/Licenses"
   cp "$REPO/NOTICE.md" "$port"/{ipados.patch,hub-runtime.patch,ReforgedHubRuntime.cpp,ReforgedHubRuntime.h} "$runtime/Licenses/"

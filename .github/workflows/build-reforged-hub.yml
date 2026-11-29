@@ -20,6 +20,9 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Test Reforged dependency policy
+        run: python3 scripts/qa/ios/test-reforged-images.py
+
       - name: Prepare iPadOS build tools
         shell: bash
         run: |
@@ -79,9 +82,11 @@ jobs:
           test -s "$app/Frameworks/libSDL3.0.dylib"
           test -s "$app/Launcher/app.js"
           test -s "$app/ReforgedLicenses/Source.txt"
-          xcrun lipo -archs "$app/Frameworks/ReforgedDiagnostics.framework/ReforgedDiagnostics" | grep -qx arm64
-          xcrun nm -gjU "$app/Frameworks/ReforgedDiagnostics.framework/ReforgedDiagnostics" \
-            | grep -qx '_GXReforgedProbeV1'
+          python3 scripts/build/ios/verify-reforged-images.py --app "$app" \
+            | tee logs/reforged-ipa-images.json
+          inventories=(build/reforged-ipados/run.*/diagnostic-images.json)
+          test "${#inventories[@]}" -eq 1
+          cmp "${inventories[0]}" logs/reforged-ipa-images.json
           test ! -d "$app/Frameworks/ReforgedDiagnostics.framework/_CodeSignature"
           echo 'Experimental combined IPA archive and embedded diagnostics verified.'
 

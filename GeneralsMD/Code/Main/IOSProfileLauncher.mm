@@ -57,6 +57,8 @@ NSString *RunReforgedRuntimeProbe()
         return @"Run the Reforged check on the UIKit main thread.";
     if (UIApplication.sharedApplication.applicationState != UIApplicationStateActive)
         return @"Bring Generals Hub to the foreground to check Reforged.";
+    if (gLauncherFinished.load(std::memory_order_acquire))
+        return @"The Hub has already handed off to the game.";
 
     NSBundle *bundle = NSBundle.mainBundle;
     NSString *binary = [bundle.privateFrameworksPath
@@ -75,13 +77,34 @@ NSString *RunReforgedRuntimeProbe()
     if (!probe)
         return @"Reforged diagnostic ABI is unavailable.";
 
-    NSString *retail = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/ReforgedRetail"];
+    // GeneralsX @feature Codex 29/11/2026 Check the same installed Online roots as
+    // SDL3Main without changing cwd or relocating any installed data.
+    NSString *managedMods = [NSHomeDirectory()
+        stringByAppendingPathComponent:@"Library/Application Support/GeneralsX/Hub/Mods"];
+    NSString *retail = [managedMods stringByAppendingPathComponent:@"online/profile"];
+    NSString *source = @"Installed Online GameData";
+    BOOL isDirectory = NO;
+    if (![NSFileManager.defaultManager fileExistsAtPath:retail isDirectory:&isDirectory] || !isDirectory)
+    {
+        retail = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/Mods/online/profile"];
+        source = @"Legacy Online GameData";
+        isDirectory = NO;
+        if (![NSFileManager.defaultManager fileExistsAtPath:retail isDirectory:&isDirectory] || !isDirectory)
+        {
+            retail = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/ReforgedRetail"];
+            source = @"Manual ReforgedRetail folder (Online GameData unavailable)";
+        }
+    }
     char report[1024] = {};
     probe(retail.fileSystemRepresentation, bundle.bundlePath.fileSystemRepresentation, report, sizeof(report));
     fprintf(stderr, "[REFORGED] %s\n", report);
     NSString *result = [NSString stringWithUTF8String:report] ?: @"Reforged diagnostics returned an unreadable report.";
-    BOOL installed = GXHubProfileInstalled(@"reforged");
-    result = [result stringByAppendingString:installed ? @" Hub resources present." : @" Hub resources absent."];
+    result = [result stringByAppendingFormat:@" Data source: %@.", source];
+    NSString *resources = [managedMods stringByAppendingPathComponent:@"reforged/profile"];
+    isDirectory = NO;
+    const BOOL installed = [NSFileManager.defaultManager fileExistsAtPath:resources isDirectory:&isDirectory]
+        && isDirectory;
+    result = [result stringByAppendingString:installed ? @" Hub resources directory present." : @" Hub resources directory absent."];
     return [result stringByAppendingString:@" Reforged gameplay is disabled."];
 }
 #endif

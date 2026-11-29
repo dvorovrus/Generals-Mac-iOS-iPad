@@ -43,6 +43,7 @@ test -f "${MOD_MANAGER_HEADER}" || { echo "ERROR: mod manager header not found: 
 REFORGED_FRAMEWORK="ReforgedDiagnostics.framework/ReforgedDiagnostics"
 if [[ -n "$REFORGED_RUNTIME" ]]; then
   test -f "$REFORGED_RUNTIME/$REFORGED_FRAMEWORK"
+  test -f "$REFORGED_RUNTIME/ReforgedDiagnostics.framework/Info.plist"
   test -f "$REFORGED_RUNTIME/libSDL3.0.dylib"
   test -f "$REFORGED_RUNTIME/Licenses/Source.txt"
   REFORGED_FLAGS=(-DGX_EXPERIMENTAL_REFORGED=1 -Wl,-no_adhoc_codesign)
@@ -130,34 +131,9 @@ if [[ -n "$REFORGED_RUNTIME" ]]; then
   test ! -e "$frameworks/ReforgedRuntime.framework"
   test ! -e "$APP/AutoLaunchProfile.txt"
   xcrun otool -D "$frameworks/libSDL3.0.dylib" | awk -v id="$sdl_id" 'NR == 2 && $1 == id { ok=1 } END { exit !ok }'
-  xcrun otool -D "$REFORGED_RUNTIME/libSDL3.0.dylib" | awk -v id="$sdl_id" 'NR == 2 && $1 == id { ok=1 } END { exit !ok }'
-  [[ "$(xcrun nm -gjU "$REFORGED_RUNTIME/$REFORGED_FRAMEWORK")" == _GXReforgedProbeV1 ]]
-  xcrun otool -L "$REFORGED_RUNTIME/$REFORGED_FRAMEWORK" | awk -v id="$sdl_id" '
-    $1 == id { count++ } END { exit (count != 1) }'
-
-  # GeneralsX @bugfix ChatGPT 29/11/2026 A static C++ initializer section does
-  # not prove that the game engine was linked. The linker allows benign C++
-  # initializers from the validated filesystem helpers; reject the exact engine
-  # allocator that triggered the iPad dlopen crash instead.
-  if ! xcrun otool -l "$REFORGED_RUNTIME/$REFORGED_FRAMEWORK" | awk '
-    $1 == "sectname" && ($2 == "__mod_init_func" || $2 == "__init_offsets") { initializers++ }
-    $1 == "cmd" && ($2 == "LC_ROUTINES" || $2 == "LC_ROUTINES_64") { bad=1 }
-    $1 == "cmd" { seen=1 }
-    END {
-      if (initializers) print "Reforged diagnostics has " initializers " C++ initializer section(s); verifying linked symbols."
-      exit (!seen || bad)
-    }'; then
-    echo "Unexpected Mach-O loader commands in Reforged diagnostics." >&2
-    exit 1
-  fi
-  if ! xcrun nm -a "$REFORGED_RUNTIME/$REFORGED_FRAMEWORK" > "$TMP/reforged-diagnostic-symbols.txt"; then
-    echo "Unable to inspect Reforged diagnostic symbols." >&2
-    exit 1
-  fi
-  if grep -E '_Z24preMainInitMemoryManagerv|_ZN11AsciiString' "$TMP/reforged-diagnostic-symbols.txt"; then
-    echo "Reforged diagnostics illegally links the game memory allocator." >&2
-    exit 1
-  fi
+  # GeneralsX @build Codex 29/11/2026 Stage only the known framework files
+  # and audit the resulting app before writing the archive.
+  plutil -lint "$REFORGED_RUNTIME/ReforgedDiagnostics.framework/Info.plist"
 
   # Every SDL export used by the shell must still exist in the replacement.
   # Compare the export sets to cover DXVK/SDL_image as well as the executable.
@@ -171,7 +147,10 @@ if [[ -n "$REFORGED_RUNTIME" ]]; then
   fi
 
   cp "$REFORGED_RUNTIME/libSDL3.0.dylib" "$frameworks/libSDL3.0.dylib"
-  cp -R "$REFORGED_RUNTIME/ReforgedDiagnostics.framework" "$frameworks/"
+  mkdir "$frameworks/ReforgedDiagnostics.framework"
+  cp "$REFORGED_RUNTIME/$REFORGED_FRAMEWORK" "$frameworks/$REFORGED_FRAMEWORK"
+  cp "$REFORGED_RUNTIME/ReforgedDiagnostics.framework/Info.plist" \
+    "$frameworks/ReforgedDiagnostics.framework/Info.plist"
   cp -R "$REFORGED_RUNTIME/Licenses" "$APP/ReforgedLicenses"
 fi
 if [[ -f "${HUB_CATALOG}" ]]; then
@@ -194,6 +173,9 @@ find "${APP}" -name "_CodeSignature" -type d -prune -exec rm -rf {} + 2>/dev/nul
 rm -f "${APP}/embedded.mobileprovision"
 
 echo "==> Auditing launcher runtime"
+if [[ -n "$REFORGED_RUNTIME" ]]; then
+  python3 "$SCRIPT_DIR/verify-reforged-images.py" --app "$APP"
+fi
 while IFS= read -r dependency; do
   [[ -n "${dependency}" ]] || continue
   if [[ "${dependency}" == @rpath/* ]]; then
