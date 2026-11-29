@@ -52,7 +52,8 @@ if [[ "$hub_runtime" == ON ]]; then
     targets=(ReforgedDiagnostics ReforgedEngine)
   fi
 fi
-python3 "$root/scripts/qa/ios/test-reforged-minilog.py" "$REPO" --compiler "$(xcrun --sdk macosx --find clang++)"
+SDKROOT="$(xcrun --sdk macosx --show-sdk-path)" \
+  python3 "$root/scripts/qa/ios/test-reforged-minilog.py" "$REPO" --compiler "$(xcrun --sdk macosx --find clang++)"
 mkdir "$workspace/vendor-tmp"
 TMPDIR="$workspace/vendor-tmp" ZH_SKIP_ART=1 bash "$CODE/Tools/vendor.sh"
 

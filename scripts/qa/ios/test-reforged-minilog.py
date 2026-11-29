@@ -100,18 +100,18 @@ int main()
     assert(!std::fgets(line, sizeof(line), file));
 }
 """, encoding="utf-8")
-        # Shadow the host SDK's Apple target selection while exercising both paths.
+        # Override the target only after the host SDK has defined its macros.
         for is_ios in (0, 1):
-            (work / "TargetConditionals.h").write_text(
-                "#pragma once\n"
-                "#ifdef __APPLE__\n#include_next <TargetConditionals.h>\n#endif\n"
+            target = work / "test-target.h"
+            target.write_text(
+                "#ifdef __APPLE__\n#include <TargetConditionals.h>\n#endif\n"
                 f"#undef TARGET_OS_IOS\n#define TARGET_OS_IOS {is_ios}\n",
                 encoding="utf-8",
             )
             binary = work / "minilog-test.exe"
             subprocess.run([
                 compiler, "-std=c++17", "-pthread", "-DDEBUG_LOGGING",
-                "-include", "TargetConditionals.h",
+                "-include", str(target),
                 "-I", str(work), "-I", str(engine / "Include"),
                 str(engine / "Source/Common/MiniLog.cpp"), str(driver),
                 "-o", str(binary),
