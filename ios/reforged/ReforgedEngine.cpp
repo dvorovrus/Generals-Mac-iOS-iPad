@@ -115,7 +115,7 @@ extern "C" int GXReforgedRunEngineV1(const char *retailRoot, const char *overlay
     }
     if (engineUsed)
     {
-        std::snprintf(report, reportSize, "Reforged engine can only run once in this test host.");
+        std::snprintf(report, reportSize, "Reforged engine can only run once per process.");
         return GX_REFORGED_ENGINE_ALREADY_USED;
     }
     if (!retailRoot || retailRoot[0] != '/' || !overlayRoot || overlayRoot[0] != '/' ||
@@ -182,7 +182,9 @@ extern "C" int GXReforgedRunEngineV1(const char *retailRoot, const char *overlay
 
         char gameName[] = "Reforged";
         char *arguments[] = { gameName, nullptr };
+        std::fprintf(stderr, "[REFORGED] entering GameMain\n");
         GameMain(1, arguments);
+        std::fprintf(stderr, "[REFORGED] GameMain returned\n");
         SdlGameEngine_releaseWindow();
         delete TheVersion;
         TheVersion = NULL;

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "catalogVersion": 64,
+  "catalogVersion": 65,
   "defaultChannel": "stable",
   "remoteCatalogURL": "https://pub-08941af8fe30421ba31f2314049303cb.r2.dev/catalog.json",
   "hub": {
@@ -171,9 +171,27 @@
           "releaseNotes": "No newer beta is published yet."
         }
       }
+    },
+    {
+      "profileId": "reforged",
+      "name": "Zero Hour Reforged",
+      "description": "Native Reforged 4.3.2 beta engine. Requires installed Zero Hour + Online base data; downloads only Reforged-specific resources.",
+      "runtime": "reforged-data-v1",
+      "author": "Zero Hour Reforged contributors",
+      "sourceURL": "https://github.com/olcayseygan/CnCGeneralsZH-Reforged",
+      "channels": {
+        "beta": {
+          "version": "4.3.2-ios-beta.1",
+          "packageURL": "https://github.com/dvorovrus/Generals-Mac-iOS-iPad/releases/download/reforged-data-v4.3.2-ios-beta.1/Reforged-4.3.2-ios-beta1.gxmod",
+          "sha256": "737fb132a8ba109bf9145c864fdbe90cf64deb77f581c0fdc3c57e4bca526ceb",
+          "packageBytes": 208281600,
+          "minHubVersion": "1.4.15",
+          "releaseNotes": "Experimental source-derived Reforged overlay. Uses existing Zero Hour + Online retail content; no second base download. Requires experimental Hub with native Reforged engine."
+        }
+      }
     }
   ],
-  "updatedAt": "2026-10-06T16:32:34Z",
+  "updatedAt": "2026-11-29T13:40:00Z",
   "launcherWeb": {
     "stable": {
       "version": "0.2.0-web.14",

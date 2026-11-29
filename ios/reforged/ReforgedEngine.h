@@ -6,10 +6,11 @@
 extern "C" {
 #endif
 
-// GeneralsX @feature Codex 29/11/2026 Development-only, single-use engine entry.
+// GeneralsX @feature Codex 29/11/2026 Experimental, single-use engine entry.
 // The caller owns SDL's UIKit bootstrap and must call on its main thread, before
 // any other engine starts. Paths are absolute, borrowed for the duration of the
-// call. This API is for a dedicated test host with a clean retail install.
+// call. The caller must leave the image loaded and restart the process before
+// starting another game. Fatal legacy errors can still terminate the process.
 enum GXReforgedEngineResultV1
 {
     GX_REFORGED_ENGINE_EXITED = 0,

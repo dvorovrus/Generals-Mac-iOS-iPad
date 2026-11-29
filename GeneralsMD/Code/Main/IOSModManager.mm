@@ -1104,6 +1104,28 @@ NSArray<NSDictionary<NSString *, id> *> *GXHubCatalogEntries(void)
             [valid addObject:entry];
         }
     }
+#if defined(GX_REFORGED_BETA_PLAY)
+    // GeneralsX @feature Codex 29/11/2026 Keep the bundled beta available when
+    // the shared remote catalog has no approved Reforged release.
+    if ([channel isEqualToString:@"beta"])
+    {
+        BOOL hasReforged = NO;
+        for (NSDictionary *entry in valid)
+            hasReforged |= GXHubIsReforgedProfile(entry[@"profileId"]);
+        if (!hasReforged)
+        {
+            for (NSDictionary *raw in GXHubBundledCatalogDocument()[@"mods"])
+            {
+                if (!GXHubIsReforgedProfile(raw[@"profileId"]))
+                    continue;
+                NSDictionary *entry = GXHubFlattenRelease(raw, channel);
+                if (GXHubApprovedReforgedRelease(entry))
+                    [valid addObject:entry];
+                break;
+            }
+        }
+    }
+#endif
     return valid;
 }
 
@@ -1296,6 +1318,19 @@ BOOL GXHubInstallPackageAtURL(
     NSDictionary<NSString *, id> **installedManifest,
     NSError **error)
 {
+#if defined(GX_REFORGED_BETA_PLAY)
+    // GeneralsX @feature Codex 29/11/2026 Accept the same pinned archive through Files.
+    if (packageURL.isFileURL && [GXHubCatalogChannel() isEqualToString:@"beta"] &&
+        [[[NSFileManager defaultManager] attributesOfItemAtPath:packageURL.path error:nil] fileSize]
+            == GX_REFORGED_DATA_BYTES)
+    {
+        NSString *digest = GXHubSHA256ForFile(packageURL, error);
+        if (!digest)
+            return NO;
+        if ([digest caseInsensitiveCompare:@GX_REFORGED_DATA_SHA256] == NSOrderedSame)
+            return GXHubInstallVerifiedPackage(packageURL, @GX_REFORGED_DATA_SHA256, YES, installedManifest, error);
+    }
+#endif
     return GXHubInstallVerifiedPackage(packageURL, expectedSHA256, NO, installedManifest, error);
 }
 

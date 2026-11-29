@@ -70,6 +70,15 @@ function applyNativeState(state) {
   if (!state || typeof state !== "object") return;
   nativeState = state;
 
+  // GeneralsX @feature Codex 29/11/2026 Remove the experimental entry on leaving Beta.
+  if (!(state.mods || []).some(item => item.profileId === "reforged")) {
+    const index = modCatalog.findIndex(mod => mod.id === "reforged");
+    if (index >= 0) modCatalog.splice(index, 1);
+    const card = cardForProfileId("reforged");
+    if (card) card.hidden = true;
+    if (activeCard === card && card) setActiveCard(cardForProfileId("online"));
+  }
+
   installedMods = (state.mods || [])
     .filter(item => item.installed)
     .map(item => item.profileId);
@@ -1011,6 +1020,9 @@ function modInstallActions(mod) {
 
   if (installed) {
     return `
+      ${mod.id === "reforged" && !damaged && !updateAvailable && !nativeMod?.runtimeCheckOnly ? `
+        <button type="button" class="mod-install-button mod-install-button--primary" data-mod-play="${mod.id}" ${busy ? "disabled" : ""}>Play</button>
+      ` : ""}
       ${damaged ? `
         <button type="button" class="mod-install-button mod-install-button--primary" data-mod-download="${mod.id}" ${busy ? "disabled" : ""}>
           Repair
@@ -1192,6 +1204,16 @@ function renderModLibrary() {
     button.addEventListener("click", () => {
       if (hasNativeBridge) installNativeMod(button.dataset.modDownload, button);
       else simulateCloudInstall(button.dataset.modDownload, button);
+    });
+  });
+
+  modalBody.querySelectorAll("[data-mod-play]").forEach(button => {
+    button.addEventListener("click", async () => {
+      try {
+        await nativeRequest("play", { profileId: button.dataset.modPlay });
+      } catch (error) {
+        showToast(error.message || "Launch failed");
+      }
     });
   });
 

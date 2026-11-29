@@ -57,6 +57,10 @@ if [[ -n "${GX_REFORGED_DATA_SHA256:-}${GX_REFORGED_DATA_BYTES:-}" ]]; then
   fi
   REFORGED_FLAGS+=("-DGX_REFORGED_DATA_SHA256=\"${GX_REFORGED_DATA_SHA256}\""
                    "-DGX_REFORGED_DATA_BYTES=${GX_REFORGED_DATA_BYTES}ULL")
+  if [[ -f "$REFORGED_RUNTIME/ReforgedEngine.framework/ReforgedEngine" ]]; then
+    # GeneralsX @build Codex 29/11/2026 A pinned package and a real engine enable beta Play.
+    REFORGED_FLAGS+=(-DGX_REFORGED_BETA_PLAY=1)
+  fi
 fi
 
 TMP="$(mktemp -d)"
@@ -174,7 +178,9 @@ fi
 
 PLIST="${APP}/Info.plist"
 if [[ -f "${PLIST}" ]]; then
-  /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${PROJECT_VERSION}" "${PLIST}"
+  if [[ -z "$REFORGED_RUNTIME" ]]; then
+    /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${PROJECT_VERSION}" "${PLIST}"
+  fi
   /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${BUILD_NUMBER}" "${PLIST}"
 fi
 

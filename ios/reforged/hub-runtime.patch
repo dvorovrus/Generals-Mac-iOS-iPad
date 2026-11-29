@@ -26,7 +26,7 @@ diff --git a/GeneralsMD/Code/CMakeLists.txt b/GeneralsMD/Code/CMakeLists.txt
  
    # miniaudio: one C file.  Its own CMakeLists builds extras and examples this does not want.
    # It opens the platform's audio libraries at run time by default, so the static library needs
-@@ -2220,6 +2237,46 @@
+@@ -2220,6 +2237,47 @@
      target_compile_definitions(sdldevice PRIVATE ZH_WINDOW_ICON)
    endif()
  
@@ -46,8 +46,9 @@ diff --git a/GeneralsMD/Code/CMakeLists.txt b/GeneralsMD/Code/CMakeLists.txt
 +      "LINKER:-exported_symbol,_GXReforgedProbeV1"
 +      "LINKER:-no_adhoc_codesign")
 +
-+    # GeneralsX @build Codex 29/11/2026 Link the actual game for a separate device harness.
-+    # Keep it outside the Hub package until startup and re-entry are recoverable.
++    # GeneralsX @build Codex 29/11/2026 Mount the Hub's pinned game-data archive.
++    target_compile_definitions(gameenginedevice PRIVATE ZH_REFORGED_HUB_ARCHIVE)
++
 +    add_library(ReforgedEngine SHARED Main/ReforgedEngine.cpp)
 +    set_target_properties(ReforgedEngine PROPERTIES
 +      CXX_STANDARD 17 FRAMEWORK TRUE
@@ -73,3 +74,20 @@ diff --git a/GeneralsMD/Code/CMakeLists.txt b/GeneralsMD/Code/CMakeLists.txt
    add_executable(generals ${CMAKE_CURRENT_SOURCE_DIR}/Main/PosixMain.cpp)
    target_include_directories(generals PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/Main ${GENERATED})
    set_target_properties(generals PROPERTIES CXX_STANDARD 17)
+diff --git a/GeneralsMD/Code/GameEngineDevice/Source/Win32Device/Common/Win32BIGFileSystem.cpp b/GeneralsMD/Code/GameEngineDevice/Source/Win32Device/Common/Win32BIGFileSystem.cpp
+--- a/GeneralsMD/Code/GameEngineDevice/Source/Win32Device/Common/Win32BIGFileSystem.cpp
++++ b/GeneralsMD/Code/GameEngineDevice/Source/Win32Device/Common/Win32BIGFileSystem.cpp
+@@ -295,1 +295,13 @@
++
++#if defined(ZH_REFORGED_HUB_ARCHIVE)
++	// GeneralsX @feature Codex 29/11/2026 Give the packaged source overlay the
++	// same priority over retail as the loose overlay used by the device harness.
++	const char *core = "ReforgedCore.big";
++	if (TheLocalFileSystem->doesFileExist(core)) {
++		ArchiveFile *archive = openArchiveFile(core);
++		if (archive == NULL)
++			RELEASE_CRASH(("Could not open ReforgedCore.big. Reinstall the Reforged beta package."));
++		mountOverRetail(archive, AsciiString(core));
++	}
++#endif
+ }

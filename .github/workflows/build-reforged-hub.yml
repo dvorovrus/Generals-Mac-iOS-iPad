@@ -61,6 +61,8 @@ jobs:
           staged="$(find build/reforged-ipados -maxdepth 3 -type d -name HubRuntime -print)"
           test "$(printf '%s\n' "$staged" | grep -c .)" -eq 1
           export GX_REFORGED_HUB_RUNTIME="$PWD/$staged"
+          export GX_REFORGED_DATA_SHA256="737fb132a8ba109bf9145c864fdbe90cf64deb77f581c0fdc3c57e4bca526ceb"
+          export GX_REFORGED_DATA_BYTES="208281600"
           bash scripts/build/ios/package-launcher-fast.sh \
             inputs/GeneralsZH-Hub-Online-unsigned.ipa \
             dist/GeneralsHub-Reforged-experimental-unsigned.ipa \

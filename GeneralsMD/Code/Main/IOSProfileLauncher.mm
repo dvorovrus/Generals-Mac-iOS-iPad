@@ -13,12 +13,16 @@
 #include <cstring>
 #include <cstdio>
 #include <cmath>
+#include <cstdlib>
 #include <strings.h>
 #include <unistd.h>
 
 #if defined(GX_EXPERIMENTAL_REFORGED)
 #include "../../../ios/reforged/ReforgedHubRuntime.h"
 #include <dlfcn.h>
+#endif
+#if defined(GX_REFORGED_BETA_PLAY)
+#include "../../../ios/reforged/ReforgedEngine.h"
 #endif
 
 #ifndef GX_LAUNCHER_COMMIT
@@ -48,6 +52,162 @@ namespace
 std::atomic<bool> gLauncherFinished(false);
 char gSelectedProfile[64] = "vanilla";
 GeneralsXIOSDiagnosticClearCallback gDiagnosticClearCallback = nullptr;
+
+#if defined(GX_REFORGED_BETA_PLAY)
+// GeneralsX @feature Codex 29/11/2026 Keep both engines from running in one session.
+bool gReforgedStarted = false;
+bool gReforgedRunning = false;
+bool gHubFileImportActive = false;
+
+BOOL LinkReforgedRetail(NSString *source, NSString *destination, NSSet *allowlist, NSError **error)
+{
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSArray<NSString *> *names = [fm contentsOfDirectoryAtPath:source error:error];
+    if (!names)
+        return NO;
+    for (NSString *name in names)
+    {
+        NSString *lower = name.lowercaseString;
+        if (![allowlist containsObject:lower])
+            continue;
+        NSString *path = [source stringByAppendingPathComponent:name];
+        NSDictionary *attrs = [fm attributesOfItemAtPath:path error:error];
+        if (!attrs || ![attrs[NSFileType] isEqual:NSFileTypeRegular] ||
+            ![fm createSymbolicLinkAtPath:[destination stringByAppendingPathComponent:lower]
+                     withDestinationPath:path error:error])
+            return NO;
+    }
+    return YES;
+}
+
+NSString *RunReforgedBeta(UIWindow *launcherWindow)
+{
+    if (![NSThread isMainThread] || !launcherWindow ||
+        UIApplication.sharedApplication.applicationState != UIApplicationStateActive)
+        return @"Bring Generals Hub to the foreground and try again.";
+    if (gReforgedStarted || gLauncherFinished.load(std::memory_order_acquire))
+        return @"Close and reopen Generals Hub before starting another game.";
+    if (![GXHubCatalogChannel() isEqualToString:@"beta"])
+        return @"Select the Beta catalog channel to play Reforged.";
+    if (GXHubDownloadBusy() || gHubFileImportActive)
+        return @"Wait for the current Mod Hub installation to finish.";
+    if (!GXHubProfileInstalled(@"online"))
+        return @"Install Zero Hour + Online in Mod Hub first.";
+    if (![GXHubProfileIntegrity(@"online")[@"healthy"] boolValue])
+        return @"Repair Zero Hour + Online in Mod Hub before playing Reforged.";
+    if (!GXHubProfileInstalled(@"reforged"))
+        return @"Install the Reforged package in Mod Hub first.";
+    NSDictionary *manifest = GXHubInstalledManifest(@"reforged");
+    if (![GXHubProfileIntegrity(@"reforged")[@"healthy"] boolValue] ||
+        ![manifest[@"version"] isEqual:@"4.3.2-ios-beta.1"] ||
+        ![manifest[@"runtimeAdapter"] isEqual:@"reforged-data-v1"] ||
+        ![manifest[@"channel"] isEqual:@"beta"])
+        return @"Reinstall the pinned Reforged beta package in Mod Hub.";
+
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSString *online = GXHubInstalledProfilePath(@"online");
+    NSString *base = nil;
+    for (NSString *name in [fm contentsOfDirectoryAtPath:online error:nil])
+    {
+        if ([name caseInsensitiveCompare:@"ZH_Generals"] == NSOrderedSame)
+        {
+            base = [online stringByAppendingPathComponent:name];
+            break;
+        }
+    }
+    if (!base || ![[fm attributesOfItemAtPath:base error:nil][NSFileType] isEqual:NSFileTypeDirectory])
+        return @"The installed Online data has no retail ZH_Generals folder. Repair the Online profile.";
+
+    NSString *archive = [GXHubInstalledProfilePath(@"reforged") stringByAppendingPathComponent:@"ReforgedCore.big"];
+    NSDictionary *archiveAttributes = [fm attributesOfItemAtPath:archive error:nil];
+    if (![archiveAttributes[NSFileType] isEqual:NSFileTypeRegular] ||
+        [archiveAttributes fileSize] != 208270619ULL)
+        return @"ReforgedCore.big is missing or incomplete. Reinstall the pinned beta package.";
+
+    // A temporary view holds only links, even if a fatal engine error ends the process.
+    NSString *viewTemplate = [NSTemporaryDirectory() stringByAppendingPathComponent:@"reforged-session.XXXXXX"];
+    NSMutableData *templateBytes = [NSMutableData dataWithBytes:viewTemplate.fileSystemRepresentation
+                                                       length:strlen(viewTemplate.fileSystemRepresentation) + 1];
+    char *directory = mkdtemp(static_cast<char *>(templateBytes.mutableBytes));
+    if (!directory)
+        return @"Cannot create the Reforged retail view. Check available storage and retry.";
+    NSString *view = [fm stringWithFileSystemRepresentation:directory length:strlen(directory)];
+    NSString *retail = [view stringByAppendingPathComponent:@"Retail"];
+    NSString *retailBase = [retail stringByAppendingPathComponent:@"ZH_Generals"];
+    NSString *overlay = [view stringByAppendingPathComponent:@"Overlay"];
+    NSString *state = [NSHomeDirectory() stringByAppendingPathComponent:
+        @"Library/Application Support/GeneralsX/Reforged"];
+    NSError *error = nil;
+
+    // An explicit retail allowlist excludes Online's loose files, community
+    // patch archives, and other DLC or mods in either directory.
+    NSSet *zeroHour = [NSSet setWithArray:@[
+        @"audiozh.big", @"englishzh.big", @"frenchzh.big", @"germanzh.big", @"italianzh.big",
+        @"spanishzh.big", @"koreanzh.big", @"chinesezh.big", @"languagezh.big", @"speechzh.big",
+        @"inizh.big", @"mapszh.big", @"music.big", @"musiczh.big", @"patchzh.big",
+        @"patchini.big", @"patchwindow.big", @"patchw3d.big", @"patchstr.big",
+        @"textureszh.big", @"terrainzh.big", @"w3dzh.big", @"windowzh.big",
+        @"w3denglishzh.big", @"w3dfrenchzh.big", @"w3dgermanzh.big", @"w3ditalianzh.big",
+        @"w3dspanishzh.big", @"w3dkoreanzh.big", @"w3dchinesezh.big",
+        @"speechenglishzh.big", @"speechfrenchzh.big", @"speechgermanzh.big", @"speechitalianzh.big",
+        @"speechspanishzh.big", @"speechkoreanzh.big", @"speechchinesezh.big",
+    ]];
+    NSSet *generals = [NSSet setWithArray:@[
+        @"audio.big", @"english.big", @"french.big", @"german.big", @"italian.big",
+        @"spanish.big", @"korean.big", @"chinese.big", @"language.big", @"speech.big",
+        @"ini.big", @"maps.big", @"music.big", @"textures.big", @"terrain.big",
+        @"w3d.big", @"window.big", @"shaders.big", @"w3denglish.big", @"w3dfrench.big",
+        @"w3dgerman.big", @"w3ditalian.big", @"w3dspanish.big", @"w3dkorean.big", @"w3dchinese.big",
+        @"speechenglish.big", @"speechfrench.big", @"speechgerman.big", @"speechitalian.big",
+        @"speechspanish.big", @"speechkorean.big", @"speechchinese.big",
+    ]];
+    if (![fm createDirectoryAtPath:retailBase withIntermediateDirectories:YES attributes:nil error:&error] ||
+        ![fm createDirectoryAtPath:overlay withIntermediateDirectories:NO attributes:nil error:&error] ||
+        !LinkReforgedRetail(online, retail, zeroHour, &error) ||
+        !LinkReforgedRetail(base, retailBase, generals, &error) ||
+        ![fm fileExistsAtPath:[retail stringByAppendingPathComponent:@"inizh.big"]] ||
+        ![fm fileExistsAtPath:[retailBase stringByAppendingPathComponent:@"textures.big"]] ||
+        ![fm createSymbolicLinkAtPath:[overlay stringByAppendingPathComponent:@"ReforgedCore.big"]
+                 withDestinationPath:archive error:&error] ||
+        ![fm createDirectoryAtPath:state withIntermediateDirectories:YES attributes:nil error:&error])
+    {
+        [fm removeItemAtPath:view error:nil];
+        return error ? [NSString stringWithFormat:@"Cannot prepare Reforged data: %@", error.localizedDescription]
+                     : @"Online retail archives are missing INIZH.big or ZH_Generals/Textures.big. Repair Online.";
+    }
+
+    NSString *binary = [NSBundle.mainBundle.privateFrameworksPath
+        stringByAppendingPathComponent:@"ReforgedEngine.framework/ReforgedEngine"];
+    static void *engine = nullptr;
+    if (!engine && binary.length)
+        engine = dlopen(binary.fileSystemRepresentation, RTLD_NOW | RTLD_LOCAL | RTLD_FIRST);
+    auto run = engine ? reinterpret_cast<GXReforgedRunEngineFunctionV1>(dlsym(engine, "GXReforgedRunEngineV1")) : nullptr;
+    if (!run)
+    {
+        const char *details = dlerror();
+        fprintf(stderr, "[REFORGED] engine load failed: %s\n", details ? details : "missing entry");
+        [fm removeItemAtPath:view error:nil];
+        return @"Could not load the Reforged engine. Verify signing on the experimental IPA and export the Hub log.";
+    }
+
+    gReforgedStarted = true;
+    gReforgedRunning = true;
+    launcherWindow.hidden = YES;
+    char report[1024] = {};
+    fprintf(stderr, "[REFORGED] calling GXReforgedRunEngineV1\n");
+    const int result = run(retail.fileSystemRepresentation, overlay.fileSystemRepresentation,
+                           state.fileSystemRepresentation, report, sizeof(report));
+    gReforgedRunning = false;
+    fprintf(stderr, "[REFORGED] engine returned %d: %s\n", result, report);
+    [fm removeItemAtPath:view error:nil];
+    [launcherWindow makeKeyAndVisible];
+    NSString *detail = [NSString stringWithUTF8String:report];
+    if (result == GX_REFORGED_ENGINE_EXITED)
+        return @"Reforged exited. Close and reopen Generals Hub before starting another game.";
+    return [NSString stringWithFormat:@"%@ Close and reopen the Hub before retrying. Export the Hub log if this repeats.",
+        detail.length ? detail : @"Reforged failed to start."];
+}
+#endif
 
 #if defined(GX_EXPERIMENTAL_REFORGED)
 // GeneralsX @bugfix Codex 29/11/2026 Load only the engine-free diagnostic from the app bundle.
@@ -105,7 +265,7 @@ NSString *RunReforgedRuntimeProbe()
     const BOOL installed = [NSFileManager.defaultManager fileExistsAtPath:resources isDirectory:&isDirectory]
         && isDirectory;
     result = [result stringByAppendingString:installed ? @" Hub resources directory present." : @" Hub resources directory absent."];
-    return [result stringByAppendingString:@" Reforged gameplay is disabled."];
+    return result;
 }
 #endif
 
@@ -274,6 +434,10 @@ bool IsSupportedProfile(const char *profile)
 
 void SetSelectedProfile(NSString *profile)
 {
+#if defined(GX_REFORGED_BETA_PLAY)
+    if (gReforgedStarted)
+        return;
+#endif
     if (profile == nil)
         return;
 
@@ -858,7 +1022,11 @@ void GeneralsXSetIOSDiagnosticClearCallback(GeneralsXIOSDiagnosticClearCallback 
 
         [mods addObject:@{
             @"profileId": profileId,
+#if defined(GX_REFORGED_BETA_PLAY)
+            @"runtimeCheckOnly": @NO,
+#else
             @"runtimeCheckOnly": @(GXHubIsReforgedProfile(profileId)),
+#endif
             @"name": entry[@"name"] ?: profileId,
             @"description": entry[@"description"] ?: @"",
             @"version": availableVersion,
@@ -1102,6 +1270,14 @@ void GeneralsXSetIOSDiagnosticClearCallback(GeneralsXIOSDiagnosticClearCallback 
     NSString *action = [body[@"action"] isKindOfClass:[NSString class]] ? body[@"action"] : @"";
     NSDictionary *payload = [body[@"payload"] isKindOfClass:[NSDictionary class]] ? body[@"payload"] : @{};
 
+#if defined(GX_REFORGED_BETA_PLAY)
+    if (gReforgedRunning)
+    {
+        [self sendWebResponse:requestId result:nil error:@"Close Reforged before using Mod Hub."];
+        return;
+    }
+#endif
+
     if ([action isEqualToString:@"getState"])
     {
         [self sendWebResponse:requestId result:[self webLauncherState] error:nil];
@@ -1144,12 +1320,25 @@ void GeneralsXSetIOSDiagnosticClearCallback(GeneralsXIOSDiagnosticClearCallback 
     if ([action isEqualToString:@"play"])
     {
         NSString *profileId = [payload[@"profileId"] isKindOfClass:[NSString class]] ? payload[@"profileId"] : @"";
-        // GeneralsX @bugfix Codex 29/11/2026 Keep diagnostics out of the gameplay action.
         if (GXHubIsReforgedProfile(profileId))
         {
+#if defined(GX_REFORGED_BETA_PLAY)
+            if (!message.frameInfo.mainFrame)
+                return;
+            [self sendWebResponse:requestId result:@{ @"report": @"Reforged beta launch requested." } error:nil];
+            [self startReforgedBeta];
+#else
             [self sendWebResponse:requestId result:nil error:@"This Hub build cannot start Reforged gameplay."];
+#endif
             return;
         }
+#if defined(GX_REFORGED_BETA_PLAY)
+        if (gReforgedStarted)
+        {
+            [self sendWebResponse:requestId result:nil error:@"Close and reopen the Hub before starting another game."];
+            return;
+        }
+#endif
         BOOL baseInstalled = GXHubProfileInstalled(@"online");
         BOOL baseHealthy = [GXHubProfileIntegrity(@"online")[@"healthy"] boolValue];
         NSDictionary *catalogEntry = profileId.length > 0 ? HubEntryForProfile(profileId) : nil;
@@ -1964,8 +2153,12 @@ decidePolicyForNavigationAction:(WKNavigationAction *)navigationAction
 
         if (available)
         {
-            UIButton *play = MakeButton(GXHubIsReforgedProfile(profileId) ? @"Check graphics" : @"Play",
-                                        self, @selector(playHubMod:));
+            NSString *playTitle = @"Play";
+#if !defined(GX_REFORGED_BETA_PLAY)
+            if (GXHubIsReforgedProfile(profileId))
+                playTitle = @"Check graphics";
+#endif
+            UIButton *play = MakeButton(playTitle, self, @selector(playHubMod:));
             play.accessibilityIdentifier = profileId;
             [play.widthAnchor constraintEqualToConstant:130.0].active = YES;
             [actions addArrangedSubview:play];
@@ -2121,7 +2314,9 @@ decidePolicyForNavigationAction:(WKNavigationAction *)navigationAction
     NSString *profileId = sender.accessibilityIdentifier;
     if (GXHubIsReforgedProfile(profileId))
     {
-#if defined(GX_EXPERIMENTAL_REFORGED)
+#if defined(GX_REFORGED_BETA_PLAY)
+        [self startReforgedBeta];
+#elif defined(GX_EXPERIMENTAL_REFORGED)
         self.modsStatus.text = RunReforgedRuntimeProbe();
 #else
         self.modsStatus.text = @"This Hub build cannot start Reforged gameplay.";
@@ -2131,6 +2326,20 @@ decidePolicyForNavigationAction:(WKNavigationAction *)navigationAction
     if (profileId.length > 0 && ProfileDirectoryExists(profileId))
         SetSelectedProfile(profileId);
 }
+
+#if defined(GX_REFORGED_BETA_PLAY)
+- (void)startReforgedBeta
+{
+    dispatch_async(dispatch_get_main_queue(), ^{
+        NSString *report = RunReforgedBeta(self.view.window);
+        self.modsStatus.text = report;
+        UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Reforged Beta"
+            message:report preferredStyle:UIAlertControllerStyleAlert];
+        [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+        [self presentViewController:alert animated:YES completion:nil];
+    });
+}
+#endif
 
 - (void)showHubModSettings:(UIButton *)sender
 {
@@ -2253,6 +2462,12 @@ decidePolicyForNavigationAction:(WKNavigationAction *)navigationAction
     if (url == nil)
         return;
 
+#if defined(GX_REFORGED_BETA_PLAY)
+    if (gReforgedRunning || gHubFileImportActive)
+        return;
+    gHubFileImportActive = true;
+#endif
+
     self.modsStatus.textColor = [UIColor systemYellowColor];
     self.modsStatus.text = @"Installing .gxmod…";
     __weak GXProfileLauncherViewController *weakSelf = self;
@@ -2265,6 +2480,9 @@ decidePolicyForNavigationAction:(WKNavigationAction *)navigationAction
             [url stopAccessingSecurityScopedResource];
 
         dispatch_async(dispatch_get_main_queue(), ^{
+#if defined(GX_REFORGED_BETA_PLAY)
+            gHubFileImportActive = false;
+#endif
             GXProfileLauncherViewController *strongSelf = weakSelf;
             if (strongSelf == nil)
                 return;
