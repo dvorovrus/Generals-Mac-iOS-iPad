@@ -1,6 +1,6 @@
 # Experimental Reforged iPadOS build
 
-The opt-in Hub build embeds a lightweight diagnostics framework and adds a Metal and retail-layout check under **Diagnostics → Check Reforged graphics**. The standalone build remains available as a separate baseline.
+The opt-in Hub build embeds the native engine and a lightweight diagnostics framework. It adds a Metal and retail-layout check under **Diagnostics → Check Reforged graphics**. The standalone build remains available as a separate baseline.
 
 ## Source and rendering
 
@@ -12,12 +12,12 @@ Reforged is GPL-3.0-or-later with EA's Section 7 terms. The bundle includes upst
 
 ## Build the experimental Hub
 
-An isolated [GitHub Actions workflow](../../.github/workflows/build-reforged-hub.yml) builds an unsigned combined Hub IPA when commits are pushed to `feature/reforged-ios` or when manually dispatched. It downloads the published Hub 1.4.15 shell only after verifying its pinned SHA-256, builds the diagnostics framework and checks the finished IPA. This does not publish or sign a release.
+An isolated [GitHub Actions workflow](../../.github/workflows/build-reforged-hub.yml) builds an unsigned combined Hub IPA when commits are pushed to `feature/reforged-ios` or when manually dispatched. It downloads the published Hub 1.4.15 shell only after verifying its pinned SHA-256, builds the engine and diagnostics frameworks and checks the finished IPA. This does not publish or sign a release.
 
-On macOS with Xcode, the iPhoneOS SDK, CMake, Ninja, Python 3.11 or newer, and the upstream vendor tools, build the diagnostics and use its printed `HubRuntime` directory when repackaging an unsigned Hub shell.
+On macOS with Xcode, the iPhoneOS SDK, CMake, Ninja, Python 3.11 or newer, and the upstream vendor tools, build the frameworks and use its printed `HubRuntime` directory when repackaging an unsigned Hub shell.
 
 ```sh
-bash scripts/build/ios/build-reforged-ipados.sh --hub-runtime
+bash scripts/build/ios/build-reforged-ipados.sh --hub-engine
 GX_REFORGED_HUB_RUNTIME=/absolute/path/to/HubRuntime \
   bash scripts/build/ios/package-launcher-fast.sh /absolute/path/to/hub-shell.ipa \
   /absolute/path/to/GeneralsHub-Reforged-experimental.ipa
@@ -29,7 +29,7 @@ The layout check uses absolute paths for the existing `Library/Application Suppo
 
 The engine framework in build `4f864816c` ran C++ static constructors inside `dlopen`. The registry's file-scope `AsciiString` started the legacy memory manager and its debug-log cleanup before the probe entry point. The iPad aborted in libsystem_malloc during path resolution. Catching an exception around the probe cannot intercept a loader-time abort.
 
-The diagnostics build allows only the `installroot`, `wwlib`, and `wwdebug` static libraries. The build, packager and final IPA check use `verify-reforged-images.py` to inspect arm64 iPhoneOS platform, install names, runpaths, imports, exports and engine allocator symbols. The only private diagnostic dependency is the Hub's shared SDL, resolved from the framework's enclosing `Frameworks` directory. Shared SDL may only depend on system libraries. The inventory records SHA-256 and initializer sections. The workflow compares the build inventory against the extracted IPA and rejects the old runtime, bundled GameData, bundled profiles, BIG archives, and Windows mod executables. The packager still requires replacement SDL to export the complete shell SDL symbol set. Sign the embedded framework and dylibs along with the app.
+The diagnostics build allows only the `installroot`, `wwlib`, and `wwdebug` static libraries. The build, packager and final IPA check use `verify-reforged-images.py` to inspect arm64 iPhoneOS platform, install names, runpaths, imports, exports and engine allocator symbols. The only private diagnostic dependency is the Hub's shared SDL, resolved from the framework's enclosing `Frameworks` directory. Shared SDL may only depend on system libraries. The inventory records SHA-256 and initializer sections. The workflow compares the build inventory against the extracted IPA and rejects the old runtime, bundled GameData, bundled profiles, BIG archives, and Windows mod executables. The packager still requires replacement SDL to export the complete shell SDL symbol set. Sign both embedded frameworks and the dylibs along with the app. The launcher opens only the diagnostics image. The bundled engine has no Hub gameplay entry until loader and lifecycle validation succeeds.
 
 ### Cloud resources
 
@@ -49,7 +49,7 @@ The script creates a fresh run folder under `build/reforged-ipados/`. It fetches
 
 At runtime the app expects an authorized retail install copied to its own Files app folder under `GameData`. The upstream validator looks for `INIZH.big` and the base game's `Textures.big` in one of its supported layouts, such as `GameData/ZH_Generals/Textures.big`. The runtime uses that install as a read-only root and keeps its registry, options, and saves under its own Application Support directory. Input starts with SDL's touch-to-mouse mapping and the upstream mouse and keyboard path.
 
-The iOS engine patch defers log rotation and pool override lookup until explicit startup. Static constructors can still allocate from the game pools, using their compiled defaults during bootstrap. Standalone startup validates the writable state directory before initializing the engine. When file logging is enabled, its destination is `Library/Application Support/Zero Hour Reforged/Logs` in the app container. Run the standalone workflow to compile this engine code. The Hub workflow builds only the diagnostic target.
+The iOS engine patch defers log rotation and pool override lookup until explicit startup. Static constructors can still allocate from the game pools, using their compiled defaults during bootstrap. Standalone startup validates the writable state directory before initializing the engine. When file logging is enabled, its destination is `Library/Application Support/Zero Hour Reforged/Logs` in the app container.
 
 ## Build the engine framework test app
 
@@ -59,7 +59,7 @@ bash scripts/build/ios/build-reforged-ipados.sh --engine-candidate
 
 The local output is an unsigned `ReforgedEngineHarness.app`. Its SDL entry owns the UIKit bootstrap and opens the bundled `ReforgedEngine.framework` on the main thread. The framework exports `GXReforgedRunEngineV1`, which calls the full engine's `GameMain`. The separate app needs a clean authorized retail install in its own `Documents/GameData` and uses its own Application Support state directory. The harness keeps the framework loaded for the lifetime of the process and permits a single game invocation. The device test is to sign the app and both embedded images, launch it, enter a match and quit. Record where startup or exit fails and collect the device log. Run the existing Hub diagnostic build to test shared Online data presence in the Hub container.
 
-The standalone CI workflow has an engine-harness matrix job configured to produce a separate `ReforgedEngineHarness-unsigned` IPA artifact alongside the image audit logs. This IPA must be signed before installation and uses its own bundle identifier; it must not replace the existing Game Hub. The audit checks arm64 iPhoneOS images, install names, runpaths, private dependency closure, the versioned export and linked `GameMain`. It rejects code signatures on the staged harness and engine image and records initializer sections for inspection. The Hub packager rejects the engine framework while it remains a test-only target.
+The standalone CI workflow has an engine-harness matrix job configured to produce a separate `ReforgedEngineHarness-unsigned` IPA artifact alongside the image audit logs. This IPA must be signed before installation and uses its own bundle identifier; it must not replace the existing Game Hub. The audit checks arm64 iPhoneOS images, install names, runpaths, private dependency closure, the versioned export and linked `GameMain`. It rejects code signatures on the staged harness and engine image and records initializer sections for inspection. The Hub packager accepts the engine only from the opt-in build and checks the exact framework path, export, game entry and dependency closure. Hub packages omit the harness and overlay.
 
 ## Device validation
 

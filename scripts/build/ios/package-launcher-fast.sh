@@ -14,6 +14,7 @@ BASE_IPA="$1"
 OUTPUT_IPA="$2"
 REFORGED_RUNTIME="${GX_REFORGED_HUB_RUNTIME:-}"
 REFORGED_FLAGS=()
+REFORGED_AUDIT_FLAGS=()
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "${SCRIPT_DIR}/../../.." && pwd)"
 LAUNCHER_SRC="${PROJECT_ROOT}/GeneralsMD/Code/Main/IOSProfileLauncher.mm"
@@ -152,6 +153,14 @@ if [[ -n "$REFORGED_RUNTIME" ]]; then
   cp "$REFORGED_RUNTIME/$REFORGED_FRAMEWORK" "$frameworks/$REFORGED_FRAMEWORK"
   cp "$REFORGED_RUNTIME/ReforgedDiagnostics.framework/Info.plist" \
     "$frameworks/ReforgedDiagnostics.framework/Info.plist"
+  # GeneralsX @build Codex 29/11/2026 Embed the audited engine only in opt-in builds.
+  engine=ReforgedEngine.framework
+  if [[ -d "$REFORGED_RUNTIME/$engine" ]]; then
+    plutil -lint "$REFORGED_RUNTIME/$engine/Info.plist"
+    mkdir "$frameworks/$engine"
+    cp "$REFORGED_RUNTIME/$engine/"{ReforgedEngine,Info.plist} "$frameworks/$engine/"
+    REFORGED_AUDIT_FLAGS=(--with-engine)
+  fi
   cp -R "$REFORGED_RUNTIME/Licenses" "$APP/ReforgedLicenses"
 fi
 if [[ -f "${HUB_CATALOG}" ]]; then
@@ -175,7 +184,8 @@ rm -f "${APP}/embedded.mobileprovision"
 
 echo "==> Auditing launcher runtime"
 if [[ -n "$REFORGED_RUNTIME" ]]; then
-  python3 "$SCRIPT_DIR/verify-reforged-images.py" --app "$APP"
+  python3 "$SCRIPT_DIR/verify-reforged-images.py" --app \
+    "${REFORGED_AUDIT_FLAGS[@]+"${REFORGED_AUDIT_FLAGS[@]}"}" "$APP"
 fi
 while IFS= read -r dependency; do
   [[ -n "${dependency}" ]] || continue

@@ -97,7 +97,11 @@ class DependencyAuditTests(unittest.TestCase):
                 if binary.endswith("ReforgedEngine"):
                     return image_output(("LC_ID_DYLIB", f"@rpath/{ENGINE}"),
                                         ("LC_RPATH", "@loader_path/.."), self.sdl_dependency)
+                if binary.endswith("ReforgedDiagnostics"):
+                    return image_output(*self.diagnostic_commands, self.sdl_dependency)
                 return image_output(("LC_ID_DYLIB", f"@rpath/{SDL}"))
+            if binary.endswith("ReforgedDiagnostics"):
+                return "_GXReforgedProbeV1\n"
             return exports if flag == "-gjU" else symbols
 
         with tempfile.TemporaryDirectory() as directory:
@@ -110,6 +114,15 @@ class DependencyAuditTests(unittest.TestCase):
                 exports = "_GXReforgedRunEngineV1\n"
                 symbols = "0000000000001000 t __Z8GameMainiPPc\n"
                 self.assertIn(ENGINE, audit["audit"](root, ENGINE))
+                diagnostic = root / DIAGNOSTICS
+                diagnostic.parent.mkdir()
+                diagnostic.write_bytes(b"diagnostic fixture")
+                self.assertEqual(set(audit["audit"](root, with_engine=True)),
+                                 {DIAGNOSTICS, SDL, ENGINE})
+                engine.unlink()
+                with self.assertRaisesRegex(ValueError, "expected a regular file"):
+                    audit["audit"](root, with_engine=True)
+                engine.write_bytes(b"engine fixture")
                 symbols = "                 U __Z8GameMainiPPc\n"
                 with self.assertRaisesRegex(ValueError, "linked game entry"):
                     audit["audit"](root, ENGINE)

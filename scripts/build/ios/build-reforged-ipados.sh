@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
 # GeneralsX @build Codex 27/11/2026 Build the isolated Reforged device runtime.
 # Build the optional Reforged ARM64 device app on a Mac with Xcode, CMake and Ninja.
-# Usage: bash scripts/build/ios/build-reforged-ipados.sh [--hub-runtime|--engine-candidate]
+# Usage: bash scripts/build/ios/build-reforged-ipados.sh [--hub-runtime|--engine-candidate|--hub-engine]
 set -euo pipefail
 
 hub_runtime=OFF
 engine_candidate=OFF
+hub_engine=OFF
 case "${1:-}" in
   --hub-runtime) hub_runtime=ON ;;
   --engine-candidate) hub_runtime=ON; engine_candidate=ON ;;
+  --hub-engine) hub_runtime=ON; hub_engine=ON ;;
   "") ;;
-  *) echo "Usage: $0 [--hub-runtime|--engine-candidate]" >&2; exit 2 ;;
+  *) echo "Usage: $0 [--hub-runtime|--engine-candidate|--hub-engine]" >&2; exit 2 ;;
 esac
 [[ $# -le 1 ]]
 
@@ -46,6 +48,8 @@ if [[ "$hub_runtime" == ON ]]; then
   cp "$port"/{ReforgedEngine.h,ReforgedEngine.cpp,ReforgedEngineHarness.cpp} "$CODE/Main/"
   if [[ "$engine_candidate" == ON ]]; then
     targets=(ReforgedEngineHarness zh_overlay)
+  elif [[ "$hub_engine" == ON ]]; then
+    targets=(ReforgedDiagnostics ReforgedEngine)
   fi
 fi
 mkdir "$workspace/vendor-tmp"
@@ -64,7 +68,7 @@ cmake --build "$BUILD" --target "${targets[@]}"
 # GeneralsX @bugfix Codex 27/11/2026 CMake's iOS MACOSX_BUNDLE target places the executable inside generals.app.
 binary="$BUILD/generals.app/generals"
 link_rule='generals[.]app/generals: CXX_EXECUTABLE_LINKER'
-if [[ "$engine_candidate" == ON ]]; then
+if [[ "$engine_candidate" == ON || "$hub_engine" == ON ]]; then
   binary="$BUILD/ReforgedEngine.framework/ReforgedEngine"
   link_rule='ReforgedEngine[.]framework/ReforgedEngine: CXX_SHARED_LIBRARY_LINKER'
 elif [[ "$hub_runtime" == ON ]]; then
@@ -146,19 +150,29 @@ fi
 if [[ "$hub_runtime" == ON ]]; then
   # GeneralsX @bugfix Codex 29/11/2026 Limit the diagnostic to the retail validator's
   # static dependency closure. The engine and renderer require a separate startup path.
-  for library in "${library_names[@]}"; do
-    case "$library" in
-      installroot|wwlib|wwdebug) ;;
-      *) echo "Unexpected static library in Reforged diagnostics: $library" >&2; exit 1 ;;
-    esac
-  done
+  if [[ "$hub_engine" != ON ]]; then
+    for library in "${library_names[@]}"; do
+      case "$library" in
+        installroot|wwlib|wwdebug) ;;
+        *) echo "Unexpected static library in Reforged diagnostics: $library" >&2; exit 1 ;;
+      esac
+    done
+  fi
   sdl="$BUILD/SDL3/libSDL3.0.dylib"
   runtime="$workspace/HubRuntime"
   mkdir -p "$runtime/Licenses"
-  cp -R "${binary%/*}" "$runtime/"
+  cp -R "$BUILD/ReforgedDiagnostics.framework" "$runtime/"
   cp -L "$sdl" "$runtime/"
-  python3 "$root/scripts/build/ios/verify-reforged-images.py" "$runtime" \
-    | tee "$workspace/diagnostic-images.json"
+  # GeneralsX @build Codex 29/11/2026 Stage the engine image without the unreviewed overlay.
+  if [[ "$hub_engine" == ON ]]; then
+    cp -R "${binary%/*}" "$runtime/"
+    cp "$port"/{ReforgedEngine.cpp,ReforgedEngine.h} "$runtime/Licenses/"
+    set -- --with-engine
+  else
+    set --
+  fi
+  python3 "$root/scripts/build/ios/verify-reforged-images.py" "$@" "$runtime" \
+    | tee "$workspace/hub-images.json"
   while IFS= read -r entry; do license_entry "$entry" "$runtime/Licenses"; done <<< "$entries"
   license_entry sdl3 "$runtime/Licenses"
   cp "$REPO/NOTICE.md" "$port"/{ipados.patch,hub-runtime.patch,ReforgedHubRuntime.cpp,ReforgedHubRuntime.h} "$runtime/Licenses/"

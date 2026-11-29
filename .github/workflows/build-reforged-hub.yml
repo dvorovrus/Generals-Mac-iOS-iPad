@@ -13,6 +13,7 @@ concurrency:
 
 jobs:
   build:
+    if: github.ref == 'refs/heads/feature/reforged-ios'
     runs-on: macos-latest
     timeout-minutes: 150
     steps:
@@ -44,11 +45,11 @@ jobs:
           echo '61f6212c3823f165ac2ffbf5dd093974e766460ab32c3714b3d9478fe8b6573c  inputs/GeneralsZH-Hub-Online-unsigned.ipa' \
             | shasum -a 256 -c -
 
-      - name: Build Reforged iPadOS diagnostics
+      - name: Build Reforged iPadOS engine and diagnostics
         shell: bash
         run: |
           set -euo pipefail
-          bash scripts/build/ios/build-reforged-ipados.sh --hub-runtime \
+          bash scripts/build/ios/build-reforged-ipados.sh --hub-engine \
             2>&1 | tee logs/reforged-hub-runtime.log
 
       - name: Package experimental combined Hub IPA
@@ -77,18 +78,20 @@ jobs:
           test "$(printf '%s\n' "$apps" | grep -c .)" -eq 1
           app="$apps"
           test -s "$app/Frameworks/ReforgedDiagnostics.framework/ReforgedDiagnostics"
+          test -s "$app/Frameworks/ReforgedEngine.framework/ReforgedEngine"
           test ! -e "$app/Frameworks/ReforgedRuntime.framework"
           test -s "$app/Frameworks/libGeneralsXLauncher.dylib"
           test -s "$app/Frameworks/libSDL3.0.dylib"
           test -s "$app/Launcher/app.js"
           test -s "$app/ReforgedLicenses/Source.txt"
-          python3 scripts/build/ios/verify-reforged-images.py --app "$app" \
+          python3 scripts/build/ios/verify-reforged-images.py --app --with-engine "$app" \
             | tee logs/reforged-ipa-images.json
-          inventories=(build/reforged-ipados/run.*/diagnostic-images.json)
+          inventories=(build/reforged-ipados/run.*/hub-images.json)
           test "${#inventories[@]}" -eq 1
           cmp "${inventories[0]}" logs/reforged-ipa-images.json
           test ! -d "$app/Frameworks/ReforgedDiagnostics.framework/_CodeSignature"
-          echo 'Experimental combined IPA archive and embedded diagnostics verified.'
+          test ! -d "$app/Frameworks/ReforgedEngine.framework/_CodeSignature"
+          echo 'Experimental IPA archive and embedded engine and diagnostics verified.'
 
       - name: Upload experimental Hub IPA
         uses: actions/upload-artifact@v4

@@ -85,9 +85,11 @@ def xcrun(*args):
     return subprocess.check_output(("xcrun", *args), text=True)
 
 
-def audit(frameworks, framework=DIAGNOSTICS, harness=None):
+def audit(frameworks, framework=DIAGNOSTICS, harness=None, *, with_engine=False):
     inventory = {}
     paths = [(framework, frameworks / framework), (SDL, frameworks / SDL)]
+    if with_engine:
+        paths.append((ENGINE, frameworks / ENGINE))
     if harness is not None:
         paths.append((HARNESS, harness))
     for image, path in paths:
@@ -117,15 +119,20 @@ def audit(frameworks, framework=DIAGNOSTICS, harness=None):
     return inventory
 
 
-def audit_app(app):
+def audit_app(app, *, with_engine=False):
+    # GeneralsX @build Codex 29/11/2026 Permit only the exact staged engine paths.
+    engine_paths = {f"Frameworks/{ENGINE}", f"Frameworks/{ENGINE.split('/')[0]}"}
     for path in app.rglob("*"):
+        relative = path.relative_to(app)
+        if with_engine and relative.as_posix() in engine_paths:
+            continue
         if (path.name.lower() in {"reforgedruntime", "reforgedruntime.framework",
                                   "reforgedengine", "reforgedengine.framework",
                                   HARNESS.lower(), f"{HARNESS.lower()}.app"}
                 or path.suffix.lower() in {".big", ".exe", ".dll"}
-                or path.relative_to(app).parts[0].lower() in {"gamedata", "profiles", "autolaunchprofile.txt"}):
-            raise ValueError(f"unexpected content in the Hub shell: {path.relative_to(app)}")
-    return audit(app / "Frameworks")
+                or relative.parts[0].lower() in {"gamedata", "profiles", "autolaunchprofile.txt"}):
+            raise ValueError(f"unexpected content in the Hub shell: {relative}")
+    return audit(app / "Frameworks", with_engine=with_engine)
 
 
 if __name__ == "__main__":
@@ -134,12 +141,18 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--app", action="store_true", help="audit a complete Hub app bundle")
     mode.add_argument("--engine-candidate", action="store_true", help="audit a staged engine candidate")
+    parser.add_argument("--with-engine", action="store_true", help="require the optional Hub engine image")
     args = parser.parse_args()
+    if args.engine_candidate and args.with_engine:
+        parser.error("--with-engine applies only to Hub builds")
     try:
         if args.engine_candidate:
             inventory = audit(args.directory / "Frameworks", ENGINE, args.directory / HARNESS)
         else:
-            inventory = audit_app(args.directory) if args.app else audit(args.directory)
+            if args.app:
+                inventory = audit_app(args.directory, with_engine=args.with_engine)
+            else:
+                inventory = audit(args.directory, with_engine=args.with_engine)
         print(json.dumps(inventory, indent=2))
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"Reforged binary audit failed: {error}\n")
