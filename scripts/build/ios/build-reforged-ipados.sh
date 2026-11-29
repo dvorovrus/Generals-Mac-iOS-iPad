@@ -52,6 +52,11 @@ if [[ "$hub_runtime" == ON ]]; then
     targets=(ReforgedDiagnostics ReforgedEngine)
   fi
 fi
+if [[ "$hub_engine" == ON ]]; then
+  # Check every upstream in-game Options widget, catalog key and localization
+  # remains consistent. The iPad-specific launcher saves to the same Options.ini.
+  (cd "$CODE" && python3 Tools/optionsmenu_layout.py selfcheck)
+fi
 SDKROOT="$(xcrun --sdk macosx --show-sdk-path)" \
   python3 "$root/scripts/qa/ios/test-reforged-minilog.py" "$REPO" --compiler "$(xcrun --sdk macosx --find clang++)"
 mkdir "$workspace/vendor-tmp"

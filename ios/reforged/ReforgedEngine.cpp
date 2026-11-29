@@ -200,7 +200,10 @@ extern "C" int GXReforgedRunEngineV1(const char *retailRoot, const char *overlay
         PosixPath_Set_Overlays({ overlay });
         process.overlaySet = true;
         PosixPath_Set_Root_Read_Only(true);
-        process.touchHintSet = SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "1");
+        // Hand all touch gestures to the Hub-only Reforged SDL adapter.
+        // SDL automatic touch->mouse produces only clicks and conflicts with
+        // our 2-finger pan/pinch translation.
+        process.touchHintSet = SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
 
         GameSpeed_markMainStarted();
         TheUnicodeStringCriticalSection = &unicodeSection;

@@ -564,6 +564,17 @@ NSString *EnhancedSettingsPath()
     return ModSettingsPath(@"enhanced", @"EnhancedSettings.ini");
 }
 
+// Reforged runs in an isolated engine user-data root. Its Options.ini is NOT
+// the GeneralsZH/Options.ini edited by the normal Hub settings dialog.
+NSString *ReforgedOptionsPath()
+{
+    NSString *dir = [NSHomeDirectory() stringByAppendingPathComponent:
+        @"Library/Application Support/GeneralsX/Reforged"];
+    [[NSFileManager defaultManager] createDirectoryAtPath:dir
+                              withIntermediateDirectories:YES attributes:nil error:nil];
+    return [dir stringByAppendingPathComponent:@"Options.ini"];
+}
+
 NSString *EngineOptionsPath()
 {
     NSString *dir = [NSHomeDirectory()
@@ -1596,7 +1607,23 @@ void GeneralsXSetIOSDiagnosticClearCallback(GeneralsXIOSDiagnosticClearCallback 
     {
         NSString *profileId = [payload[@"profileId"] isKindOfClass:[NSString class]] ? payload[@"profileId"] : @"online";
         NSMutableDictionary *values = [NSMutableDictionary dictionary];
-        if ([profileId isEqualToString:@"enhanced"])
+        if ([profileId isEqualToString:@"reforged"])
+        {
+            NSDictionary *raw = ReadKeyValueFile(ReforgedOptionsPath());
+            values[@"startCameraHeight"] = @((int)MAX(150, MIN(800, [SettingValue(raw, @"IPadStartCameraHeight", @"300") intValue])));
+            values[@"openAtMaxZoom"] = @(SettingBoolValue(raw, @"OpenAtMaxZoom", NO));
+            values[@"zoomSpeed"] = @((int)MAX(25, MIN(300, [SettingValue(raw, @"ZoomSpeed", @"100") intValue])));
+            values[@"zoomToCursor"] = @(SettingBoolValue(raw, @"WheelZoomToCursor", NO));
+            values[@"cameraShake"] = @(SettingBoolValue(raw, @"CameraShake", YES));
+            values[@"isometricCamera"] = @(SettingBoolValue(raw, @"IsometricCamera", NO));
+            values[@"shadow3D"] = @(SettingBoolValue(raw, @"UseShadowVolumes", NO));
+            values[@"shadow2D"] = @(SettingBoolValue(raw, @"UseShadowDecals", YES));
+            values[@"cloudShadows"] = @(SettingBoolValue(raw, @"UseCloudMap", NO));
+            values[@"groundLighting"] = @(SettingBoolValue(raw, @"UseLightMap", YES));
+            values[@"showTrees"] = @(SettingBoolValue(raw, @"ShowTrees", YES));
+            values[@"dynamicLOD"] = @(SettingBoolValue(raw, @"DynamicLOD", YES));
+        }
+        else         if ([profileId isEqualToString:@"enhanced"])
         {
             EnsureDefaultEnhancedSettings();
             NSDictionary *raw = ReadKeyValueFile(EnhancedSettingsPath());
@@ -1675,7 +1702,30 @@ void GeneralsXSetIOSDiagnosticClearCallback(GeneralsXIOSDiagnosticClearCallback 
         };
         NSError *saveError = nil;
         BOOL ok = YES;
-        if ([profileId isEqualToString:@"enhanced"])
+        if ([profileId isEqualToString:@"reforged"])
+        {
+            // Preserve every key written by Reforged's own Options menu.
+            // Only modify settings this iPad dialog exposes and the engine reads.
+            NSMutableDictionary *options = ReadKeyValueFile(ReforgedOptionsPath());
+            const int startHeight = (int)MAX(150.0, MIN(800.0, numberValue(@"startCameraHeight", 300.0)));
+            const int zoomSpeed = (int)MAX(25.0, MIN(300.0, numberValue(@"zoomSpeed", 100.0)));
+            options[@"IPadStartCameraHeight"] = [NSString stringWithFormat:@"%d", startHeight];
+            options[@"OpenAtMaxZoom"] = boolValue(@"openAtMaxZoom", NO) ? @"yes" : @"no";
+            options[@"ZoomSpeed"] = [NSString stringWithFormat:@"%d", zoomSpeed];
+            options[@"WheelZoomToCursor"] = boolValue(@"zoomToCursor", NO) ? @"yes" : @"no";
+            options[@"CameraShake"] = boolValue(@"cameraShake", YES) ? @"yes" : @"no";
+            options[@"IsometricCamera"] = boolValue(@"isometricCamera", NO) ? @"yes" : @"no";
+            options[@"UseShadowVolumes"] = boolValue(@"shadow3D", NO) ? @"yes" : @"no";
+            options[@"UseShadowDecals"] = boolValue(@"shadow2D", YES) ? @"yes" : @"no";
+            options[@"UseCloudMap"] = boolValue(@"cloudShadows", NO) ? @"yes" : @"no";
+            options[@"UseLightMap"] = boolValue(@"groundLighting", YES) ? @"yes" : @"no";
+            options[@"ShowTrees"] = boolValue(@"showTrees", YES) ? @"yes" : @"no";
+            options[@"DynamicLOD"] = boolValue(@"dynamicLOD", YES) ? @"yes" : @"no";
+            ok = WriteKeyValueFile(ReforgedOptionsPath(), options, &saveError);
+            if (ok) fprintf(stderr, "[REFORGED-SETTINGS] saved Options.ini startCameraHeight=%d zoomSpeed=%d\n",
+                            startHeight, zoomSpeed);
+        }
+        else         if ([profileId isEqualToString:@"enhanced"])
         {
             NSMutableDictionary *out = [DefaultEnhancedSettings() mutableCopy];
             out[@"TextureResolution"] = stringValue(@"textureResolution", @"High");

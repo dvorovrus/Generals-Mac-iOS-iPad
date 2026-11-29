@@ -702,6 +702,20 @@ const settingsDefaults = {
     fpsLimit: true,
     fps: 60
   },
+  reforged: {
+    startCameraHeight: 300,
+    openAtMaxZoom: false,
+    zoomSpeed: 100,
+    zoomToCursor: false,
+    cameraShake: true,
+    isometricCamera: false,
+    shadow3D: false,
+    shadow2D: true,
+    cloudShadows: false,
+    groundLighting: true,
+    showTrees: true,
+    dynamicLOD: true
+  },
   enhanced: {
     textureResolution: "High",
     uiQuality: "FHD",
@@ -734,6 +748,7 @@ function loadDemoSettings() {
     const parsed = JSON.parse(saved);
     return {
       game: { ...settingsDefaults.game, ...(parsed.game || {}) },
+      reforged: { ...settingsDefaults.reforged, ...(parsed.reforged || {}) },
       enhanced: { ...settingsDefaults.enhanced, ...(parsed.enhanced || {}) },
       contra: { ...settingsDefaults.contra, ...(parsed.contra || {}) }
     };
@@ -876,7 +891,7 @@ async function openPanel(type) {
     if (hasNativeBridge) {
       try {
         const nativeSettings = await nativeRequest("settingsGet", { profileId });
-        const scope = profileId === "enhanced" ? "enhanced" : profileId === "contra-x" ? "contra" : "game";
+        const scope = profileId === "reforged" ? "reforged" : profileId === "enhanced" ? "enhanced" : profileId === "contra-x" ? "contra" : "game";
         settingsState[scope] = { ...settingsDefaults[scope], ...(nativeSettings?.values || {}) };
       } catch (error) {
         showToast(error.message || "Unable to load settings");
@@ -1547,6 +1562,32 @@ function renderGameSettings() {
   `;
 }
 
+function renderReforgedSettings() {
+  return `
+    <div class="setting-section">
+      <h3>iPad touch & camera</h3>
+      <p>Tap to select; one-finger drag selects; two-finger drag moves the map; pinch zooms; hold for right-click.</p>
+      ${settingRow("Starting camera height", rangeControl("reforged", "startCameraHeight", 150, 800, 10))}
+      ${settingRow("Start fully zoomed out", toggleControl("reforged", "openAtMaxZoom"))}
+      ${settingRow("Zoom speed", rangeControl("reforged", "zoomSpeed", 25, 300, 5, "%"))}
+      ${settingRow("Zoom toward cursor", toggleControl("reforged", "zoomToCursor"))}
+      ${settingRow("Camera shake", toggleControl("reforged", "cameraShake"))}
+      ${settingRow("Isometric camera", toggleControl("reforged", "isometricCamera"))}
+      <p>Reforged fixes the maximum zoom range in game data for multiplayer parity. This slider changes the starting camera height, not the maximum. In-game Options can change other camera settings.</p>
+    </div>
+    <div class="setting-section">
+      <h3>Graphics</h3>
+      ${settingRow("3D shadows", toggleControl("reforged", "shadow3D"))}
+      ${settingRow("2D shadows", toggleControl("reforged", "shadow2D"))}
+      ${settingRow("Cloud shadows", toggleControl("reforged", "cloudShadows"))}
+      ${settingRow("Ground lighting", toggleControl("reforged", "groundLighting"))}
+      ${settingRow("Small props / trees", toggleControl("reforged", "showTrees"))}
+      ${settingRow("Dynamic LOD", toggleControl("reforged", "dynamicLOD"))}
+      <p>Changes are saved to Reforged's own Options.ini; its in-game Options menu retains all other settings.</p>
+    </div>
+  `;
+}
+
 function renderEnhancedSettings() {
   return `
     <div class="setting-section">
@@ -1580,18 +1621,22 @@ function renderContraSettings() {
 
 function renderSettings(profileId = "zero-hour-online") {
   const scope =
-    profileId === "enhanced"
-      ? "enhanced"
-      : profileId === "contra-x"
-        ? "contra"
-        : "game";
+    profileId === "reforged"
+      ? "reforged"
+      : profileId === "enhanced"
+        ? "enhanced"
+        : profileId === "contra-x"
+          ? "contra"
+          : "game";
 
   const content =
-    scope === "enhanced"
-      ? renderEnhancedSettings()
-      : scope === "contra"
-        ? renderContraSettings()
-        : renderGameSettings();
+    scope === "reforged"
+      ? renderReforgedSettings()
+      : scope === "enhanced"
+        ? renderEnhancedSettings()
+        : scope === "contra"
+          ? renderContraSettings()
+          : renderGameSettings();
 
   modalBody.innerHTML = `
     <div class="settings-content">
@@ -1630,7 +1675,7 @@ function renderSettings(profileId = "zero-hour-online") {
       const key = input.dataset.key;
       const value = Number(input.value);
       settingsState[scope][key] = value;
-      const suffix = key === "cameraPitch" ? "°" : key === "fps" ? " FPS" : ["scrollSpeed", "drawDistance"].includes(key) ? "×" : "";
+      const suffix = key === "cameraPitch" ? "°" : key === "fps" ? " FPS" : key === "zoomSpeed" ? "%" : ["scrollSpeed", "drawDistance"].includes(key) ? "×" : "";
       input.parentElement.querySelector("output").textContent = value + suffix;
     });
   });

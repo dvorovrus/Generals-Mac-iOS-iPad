@@ -26,7 +26,7 @@ diff --git a/GeneralsMD/Code/CMakeLists.txt b/GeneralsMD/Code/CMakeLists.txt
  
    # miniaudio: one C file.  Its own CMakeLists builds extras and examples this does not want.
    # It opens the platform's audio libraries at run time by default, so the static library needs
-@@ -2220,6 +2237,52 @@
+@@ -2220,6 +2237,53 @@
      target_compile_definitions(sdldevice PRIVATE ZH_WINDOW_ICON)
    endif()
  
@@ -48,6 +48,7 @@ diff --git a/GeneralsMD/Code/CMakeLists.txt b/GeneralsMD/Code/CMakeLists.txt
 +
 +    # GeneralsX @build Codex 29/11/2026 Mount the Hub's pinned game-data archive.
 +    target_compile_definitions(posixdevice PRIVATE ZH_REFORGED_HUB_ARCHIVE)
++    target_compile_definitions(sdldevice PRIVATE ZH_REFORGED_HUB_TOUCH)
 +
 +    add_library(ReforgedEngine SHARED Main/ReforgedEngine.cpp)
 +    set_target_properties(ReforgedEngine PROPERTIES
@@ -162,3 +163,250 @@ diff --git a/GeneralsMD/Code/Libraries/Source/WWVegas/WW3D2/glyphrasteriser.cpp 
  #endif
  }
  
+diff --git a/GeneralsMD/Code/GameEngineDevice/Source/SdlDevice/Common/SdlGameEngine.cpp b/GeneralsMD/Code/GameEngineDevice/Source/SdlDevice/Common/SdlGameEngine.cpp
+--- a/GeneralsMD/Code/GameEngineDevice/Source/SdlDevice/Common/SdlGameEngine.cpp
++++ b/GeneralsMD/Code/GameEngineDevice/Source/SdlDevice/Common/SdlGameEngine.cpp
+@@ -55,6 +55,172 @@
+ #include <stdlib.h>
+ #include <string.h>
+ 
++// The experimental iPad Hub runs Reforged without the SDL3 touch gesture
++// adapter used by GeneralsX. Translate touches into the existing mouse pipeline
++// so menus get hover+tap, 1-finger drags select, 2-finger drags pan, and pinch
++// changes zoom. Real physical mouse/trackpad SDL events remain untouched.
++#if defined(ZH_REFORGED_HUB_TOUCH)
++namespace {
++struct IpadTouch {
++    enum Phase { IDLE, PENDING, DRAG_SELECT, PAN_MAP, HELD_RIGHT, SUPPRESS };
++    Phase phase = IDLE;
++    SDL_FingerID first = 0;
++    SDL_FingerID second = 0;
++    float downX = 0, downY = 0, x1 = 0, y1 = 0, x2 = 0, y2 = 0;
++    float centerX = 0, centerY = 0, span = 0;
++    Uint64 began = 0;
++};
++static IpadTouch s_ipadTouch;
++
++static void sendTouchMouse(SDL_Window *window, Uint32 type, float x, float y,
++                           Uint8 button = 0, float wheel = 0)
++{
++    if (!window) return;
++    SDL_Event synthetic;
++    SDL_zero(synthetic);
++    synthetic.type = type;
++    synthetic.common.timestamp = SDL_GetTicksNS();
++    const SDL_WindowID id = SDL_GetWindowID(window);
++    if (type == SDL_EVENT_MOUSE_MOTION) {
++        synthetic.motion.windowID = id;
++        synthetic.motion.x = x;
++        synthetic.motion.y = y;
++    } else if (type == SDL_EVENT_MOUSE_BUTTON_DOWN || type == SDL_EVENT_MOUSE_BUTTON_UP) {
++        synthetic.button.windowID = id;
++        synthetic.button.button = button;
++        synthetic.button.down = (type == SDL_EVENT_MOUSE_BUTTON_DOWN);
++        synthetic.button.clicks = 1;
++        synthetic.button.x = x;
++        synthetic.button.y = y;
++    } else if (type == SDL_EVENT_MOUSE_WHEEL) {
++        synthetic.wheel.windowID = id;
++        synthetic.wheel.y = wheel;
++        synthetic.wheel.mouse_x = x;
++        synthetic.wheel.mouse_y = y;
++    }
++    SdlInput_dispatch(synthetic);
++}
++
++static void touchPanStart(SDL_Window *window)
++{
++    IpadTouch &t = s_ipadTouch;
++    t.centerX = (t.x1 + t.x2) * .5f;
++    t.centerY = (t.y1 + t.y2) * .5f;
++    const float dx = t.x1 - t.x2, dy = t.y1 - t.y2;
++    t.span = SDL_sqrtf(dx * dx + dy * dy);
++    sendTouchMouse(window, SDL_EVENT_MOUSE_MOTION, t.centerX, t.centerY);
++    sendTouchMouse(window, SDL_EVENT_MOUSE_BUTTON_DOWN, t.centerX, t.centerY, SDL_BUTTON_RIGHT);
++    t.phase = IpadTouch::PAN_MAP;
++}
++
++static bool dispatchIpadTouch(SDL_Window *window, const SDL_Event &event)
++{
++    if (event.type != SDL_EVENT_FINGER_DOWN && event.type != SDL_EVENT_FINGER_UP &&
++        event.type != SDL_EVENT_FINGER_CANCELED && event.type != SDL_EVENT_FINGER_MOTION)
++        return false;
++    if (!window)
++        return true;
++    int width = 0, height = 0;
++    SDL_GetWindowSize(window, &width, &height);
++    if (width <= 0 || height <= 0)
++        return true;
++    const float px = event.tfinger.x * width;
++    const float py = event.tfinger.y * height;
++    const SDL_FingerID id = event.tfinger.fingerID;
++    IpadTouch &t = s_ipadTouch;
++
++    if (event.type == SDL_EVENT_FINGER_DOWN) {
++        if (t.phase == IpadTouch::IDLE) {
++            t.first = id;
++            t.downX = t.x1 = px; t.downY = t.y1 = py;
++            t.began = SDL_GetTicks();
++            t.phase = IpadTouch::PENDING;
++            // Hover before click: UI widgets need a motion frame to highlight.
++            sendTouchMouse(window, SDL_EVENT_MOUSE_MOTION, px, py);
++        } else if (t.phase == IpadTouch::PENDING || t.phase == IpadTouch::DRAG_SELECT) {
++            t.second = id; t.x2 = px; t.y2 = py;
++            if (t.phase == IpadTouch::DRAG_SELECT)
++                sendTouchMouse(window, SDL_EVENT_MOUSE_BUTTON_UP, t.x1, t.y1, SDL_BUTTON_LEFT);
++            touchPanStart(window);
++        }
++        return true;
++    }
++
++    if (event.type == SDL_EVENT_FINGER_MOTION) {
++        if (id == t.first) {
++            t.x1 = px; t.y1 = py;
++        } else if (t.phase == IpadTouch::PAN_MAP && id == t.second) {
++            t.x2 = px; t.y2 = py;
++        } else return true;
++
++        if (t.phase == IpadTouch::PENDING && id == t.first) {
++            // A tiny movement is just cursor hover, not a drag/command.
++            if (SDL_fabsf(px - t.downX) + SDL_fabsf(py - t.downY) >= 8.0f) {
++                sendTouchMouse(window, SDL_EVENT_MOUSE_MOTION, t.downX, t.downY);
++                sendTouchMouse(window, SDL_EVENT_MOUSE_BUTTON_DOWN, t.downX, t.downY, SDL_BUTTON_LEFT);
++                t.phase = IpadTouch::DRAG_SELECT;
++            }
++            sendTouchMouse(window, SDL_EVENT_MOUSE_MOTION, px, py);
++        } else if (t.phase == IpadTouch::DRAG_SELECT) {
++            sendTouchMouse(window, SDL_EVENT_MOUSE_MOTION, px, py);
++        } else if (t.phase == IpadTouch::PAN_MAP) {
++            const float cx = (t.x1 + t.x2) * .5f;
++            const float cy = (t.y1 + t.y2) * .5f;
++            sendTouchMouse(window, SDL_EVENT_MOUSE_MOTION, cx, cy);
++            t.centerX = cx; t.centerY = cy;
++            const float dx = t.x1 - t.x2, dy = t.y1 - t.y2;
++            const float span = SDL_sqrtf(dx * dx + dy * dy);
++            // Wheel events are the camera's existing supported zoom input.
++            if (t.span > 1.0f) {
++                if (span > t.span * 1.06f) {
++                    sendTouchMouse(window, SDL_EVENT_MOUSE_WHEEL, cx, cy, 0, 1.0f);
++                    t.span = span;
++                } else if (span < t.span * .94f) {
++                    sendTouchMouse(window, SDL_EVENT_MOUSE_WHEEL, cx, cy, 0, -1.0f);
++                    t.span = span;
++                }
++            }
++        }
++        return true;
++    }
++
++    if (id != t.first && !(t.phase == IpadTouch::PAN_MAP && id == t.second))
++        return true;
++    const bool cancelled = event.type == SDL_EVENT_FINGER_CANCELED;
++    if (t.phase == IpadTouch::PENDING && !cancelled) {
++        sendTouchMouse(window, SDL_EVENT_MOUSE_MOTION, t.downX, t.downY);
++        sendTouchMouse(window, SDL_EVENT_MOUSE_BUTTON_DOWN, t.downX, t.downY, SDL_BUTTON_LEFT);
++        sendTouchMouse(window, SDL_EVENT_MOUSE_BUTTON_UP, t.downX, t.downY, SDL_BUTTON_LEFT);
++    } else if (t.phase == IpadTouch::DRAG_SELECT) {
++        sendTouchMouse(window, SDL_EVENT_MOUSE_BUTTON_UP, px, py, SDL_BUTTON_LEFT);
++    } else if (t.phase == IpadTouch::PAN_MAP) {
++        sendTouchMouse(window, SDL_EVENT_MOUSE_BUTTON_UP, t.centerX, t.centerY, SDL_BUTTON_RIGHT);
++    }
++    if (t.phase == IpadTouch::PAN_MAP) {
++        // Another finger may remain after a pan; never turn its lift into a click.
++        t.first = (id == t.first) ? t.second : t.first;
++        t.phase = IpadTouch::SUPPRESS;
++    } else {
++        t.phase = IpadTouch::IDLE;
++    }
++    if (t.phase == IpadTouch::SUPPRESS && id == t.first)
++        t.phase = IpadTouch::IDLE;
++    return true;
++}
++
++static void updateIpadLongPress(SDL_Window *window)
++{
++    IpadTouch &t = s_ipadTouch;
++    if (t.phase != IpadTouch::PENDING || SDL_GetTicks() - t.began < 600)
++        return;
++    sendTouchMouse(window, SDL_EVENT_MOUSE_MOTION, t.downX, t.downY);
++    sendTouchMouse(window, SDL_EVENT_MOUSE_BUTTON_DOWN, t.downX, t.downY, SDL_BUTTON_RIGHT);
++    sendTouchMouse(window, SDL_EVENT_MOUSE_BUTTON_UP, t.downX, t.downY, SDL_BUTTON_RIGHT);
++    t.phase = IpadTouch::HELD_RIGHT;
++}
++} // anonymous namespace
++#endif // ZH_REFORGED_HUB_TOUCH
++
+ // WinMain's DEFAULT_XRESOLUTION and DEFAULT_YRESOLUTION: the window's size until W3DDisplay sizes it to
+ // the game's resolution when the device is made, as dx8wrapper does on Windows (W3DWindowHooks.h).
+ static const int INITIAL_WINDOW_WIDTH = 800;
+@@ -336,6 +502,10 @@
+ 	SDL_Event event;
+ 	while (SDL_PollEvent( &event ))
+ 	{
++#if defined(ZH_REFORGED_HUB_TOUCH)
++		if (dispatchIpadTouch( m_window, event ))
++			continue;
++#endif
+ 		switch (event.type)
+ 		{
+ 			case SDL_EVENT_QUIT:
+@@ -368,6 +538,9 @@
+ 				break;
+ 		}
+ 	}
++#if defined(ZH_REFORGED_HUB_TOUCH)
++	updateIpadLongPress( m_window );
++#endif
+ }
+ 
+ // Win32GameEngine's factories, the same W3D classes (decision 8); the radar too: W3DRadar, and
+diff --git a/GeneralsMD/Code/GameEngine/Source/GameClient/View.cpp b/GeneralsMD/Code/GameEngine/Source/GameClient/View.cpp
+--- a/GeneralsMD/Code/GameEngine/Source/GameClient/View.cpp
++++ b/GeneralsMD/Code/GameEngine/Source/GameClient/View.cpp
+@@ -31,6 +31,10 @@
+ #include "PreRTS.h"	// This must go first in EVERY cpp file int the GameEngine
+ 
+ #include "Common/GameEngine.h"
++#include "Common/EarlyOptions.h"
++#if defined(__APPLE__)
++#include <TargetConditionals.h>
++#endif
+ #include "Common/Xfer.h"
+ #include "GameClient/View.h"
+ #include "GameClient/Drawable.h"
+@@ -190,7 +194,17 @@
+ 	else if( TheGlobalData->m_classicGraphics )
+ 		setZoomToDefault();
+ 	else
++	{
++		// On iPad, the initial local single-player camera height is adjustable.
++		// Never raise the shared GameData.ini zoom limit: multiplayer remains
++		// subject to the same fixed max height as other Reforged clients.
++#if defined(__APPLE__) && defined(TARGET_OS_IPHONE) && TARGET_OS_IPHONE
++		const Int requested = getEarlyOptionInt( "IPadStartCameraHeight", (Int)START_CAMERA_HEIGHT, 150, 800 );
++		setZoomToHeight( (Real)requested );
++#else
+ 		setZoomToHeight( START_CAMERA_HEIGHT );
++#endif
++	}
+ 	DEBUG_LOG(( "CAMERA START height %.1f\n", getHeightAboveGround() ));
+ }
+ 
+diff --git a/GeneralsMD/Code/GameEngineDevice/Source/SdlDevice/GameClient/SdlMouse.cpp b/GeneralsMD/Code/GameEngineDevice/Source/SdlDevice/GameClient/SdlMouse.cpp
+--- a/GeneralsMD/Code/GameEngineDevice/Source/SdlDevice/GameClient/SdlMouse.cpp
++++ b/GeneralsMD/Code/GameEngineDevice/Source/SdlDevice/GameClient/SdlMouse.cpp
+@@ -190,7 +190,14 @@
+ 		}
+ 
+ 		// Win32Mouse::update: ask where the pointer is rather than trust the last event, until one comes
++#if defined(ZH_REFORGED_HUB_TOUCH)
++		// iPad touch input has no system mouse focus after SDL touch-to-mouse
++		// emulation is disabled. The game cursor follows synthetic events while
++		// the gameplay window has application focus.
++		m_cursorInWindow = hasFocus;
++#else
+ 		m_cursorInWindow = SDL_GetMouseFocus() == window;
++#endif
+ 		if (!m_positionReported && m_cursorInWindow)
+ 		{
+ 			float wx = 0, wy = 0;
