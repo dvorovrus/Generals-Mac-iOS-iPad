@@ -41,7 +41,7 @@ index 9f4b542..4060368 100644
 +    set_source_files_properties(${LIBSRC}/miniaudio/miniaudio.c PROPERTIES LANGUAGE OBJC)
 +    target_compile_definitions(miniaudio PUBLIC MA_NO_RUNTIME_LINKING)
 +    target_link_libraries(miniaudio INTERFACE "-framework CoreAudio" "-framework AudioToolbox"
-+      "-framework CoreFoundation" "-framework AVFoundation")
++      "-framework CoreFoundation" "-framework Foundation" "-framework AVFoundation")
 +  endif()
  
    # ---- The shader generators and what compiles their SDL3 GPU target (decision 4, D3) -----------
