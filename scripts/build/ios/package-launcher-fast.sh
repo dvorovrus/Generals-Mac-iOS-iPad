@@ -40,7 +40,7 @@ test -f "${MOD_MANAGER_SRC}" || { echo "ERROR: mod manager source not found: ${M
 test -f "${MOD_MANAGER_HEADER}" || { echo "ERROR: mod manager header not found: ${MOD_MANAGER_HEADER}" >&2; exit 1; }
 
 # GeneralsX @build Codex 28/11/2026 Enable the experimental launcher only with a staged runtime.
-REFORGED_FRAMEWORK="ReforgedRuntime.framework/ReforgedRuntime"
+REFORGED_FRAMEWORK="ReforgedDiagnostics.framework/ReforgedDiagnostics"
 if [[ -n "$REFORGED_RUNTIME" ]]; then
   test -f "$REFORGED_RUNTIME/$REFORGED_FRAMEWORK"
   test -f "$REFORGED_RUNTIME/libSDL3.0.dylib"
@@ -126,6 +126,7 @@ if [[ -n "$REFORGED_RUNTIME" ]]; then
   app_bundles=("$EXTRACTED"/Payload/*.app)
   [[ "${#app_bundles[@]}" == 1 ]]
   test -f "$frameworks/libSDL3.0.dylib"
+  test ! -e "$frameworks/ReforgedDiagnostics.framework"
   test ! -e "$frameworks/ReforgedRuntime.framework"
   test ! -e "$APP/AutoLaunchProfile.txt"
   xcrun otool -D "$frameworks/libSDL3.0.dylib" | awk -v id="$sdl_id" 'NR == 2 && $1 == id { ok=1 } END { exit !ok }'
@@ -133,6 +134,17 @@ if [[ -n "$REFORGED_RUNTIME" ]]; then
   [[ "$(xcrun nm -gjU "$REFORGED_RUNTIME/$REFORGED_FRAMEWORK")" == _GXReforgedProbeV1 ]]
   xcrun otool -L "$REFORGED_RUNTIME/$REFORGED_FRAMEWORK" | awk -v id="$sdl_id" '
     $1 == id { count++ } END { exit (count != 1) }'
+
+  # GeneralsX @bugfix Codex 29/11/2026 Reject load-time initializer sections, including
+  # chained-fixup offsets, before embedding the diagnostic in the launcher.
+  if ! xcrun otool -l "$REFORGED_RUNTIME/$REFORGED_FRAMEWORK" | awk '
+    $1 == "sectname" && ($2 == "__mod_init_func" || $2 == "__init_offsets") { bad=1 }
+    $1 == "cmd" && ($2 == "LC_ROUTINES" || $2 == "LC_ROUTINES_64") { bad=1 }
+    $1 == "cmd" { seen=1 }
+    END { exit (!seen || bad) }'; then
+    echo "Reforged diagnostics must have no load-time initializers." >&2
+    exit 1
+  fi
 
   # Every SDL export used by the shell must still exist in the replacement.
   # Compare the export sets to cover DXVK/SDL_image as well as the executable.
@@ -146,7 +158,7 @@ if [[ -n "$REFORGED_RUNTIME" ]]; then
   fi
 
   cp "$REFORGED_RUNTIME/libSDL3.0.dylib" "$frameworks/libSDL3.0.dylib"
-  cp -R "$REFORGED_RUNTIME/ReforgedRuntime.framework" "$frameworks/"
+  cp -R "$REFORGED_RUNTIME/ReforgedDiagnostics.framework" "$frameworks/"
   cp -R "$REFORGED_RUNTIME/Licenses" "$APP/ReforgedLicenses"
 fi
 if [[ -f "${HUB_CATALOG}" ]]; then

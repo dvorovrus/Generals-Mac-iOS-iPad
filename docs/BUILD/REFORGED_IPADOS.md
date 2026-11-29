@@ -1,6 +1,6 @@
 # Experimental Reforged iPadOS build
 
-The opt-in Hub build embeds Reforged in the same app and adds a Metal and retail-layout check under **Diagnostics → Check Reforged runtime**. The standalone build remains available as a separate baseline.
+The opt-in Hub build embeds a lightweight diagnostics framework and adds a Metal and retail-layout check under **Diagnostics → Check Reforged graphics**. The standalone build remains available as a separate baseline.
 
 ## Source and rendering
 
@@ -12,9 +12,9 @@ Reforged is GPL-3.0-or-later with EA's Section 7 terms. The bundle includes upst
 
 ## Build the experimental Hub
 
-An isolated [GitHub Actions workflow](../../.github/workflows/build-reforged-hub.yml) builds an unsigned combined Hub IPA when commits are pushed to `feature/reforged-ios` or when manually dispatched. It downloads the published Hub 1.4.15 shell only after verifying its pinned SHA-256, builds the Reforged framework and checks the finished IPA. This does not publish or sign a release.
+An isolated [GitHub Actions workflow](../../.github/workflows/build-reforged-hub.yml) builds an unsigned combined Hub IPA when commits are pushed to `feature/reforged-ios` or when manually dispatched. It downloads the published Hub 1.4.15 shell only after verifying its pinned SHA-256, builds the diagnostics framework and checks the finished IPA. This does not publish or sign a release.
 
-On macOS with Xcode, the iPhoneOS SDK, CMake, Ninja, Python 3, and the upstream vendor tools, build the runtime and use its printed `HubRuntime` directory when repackaging an unsigned Hub shell.
+On macOS with Xcode, the iPhoneOS SDK, CMake, Ninja, Python 3, and the upstream vendor tools, build the diagnostics and use its printed `HubRuntime` directory when repackaging an unsigned Hub shell.
 
 ```sh
 bash scripts/build/ios/build-reforged-ipados.sh --hub-runtime
@@ -23,7 +23,9 @@ GX_REFORGED_HUB_RUNTIME=/absolute/path/to/HubRuntime \
   /absolute/path/to/GeneralsHub-Reforged-experimental.ipa
 ```
 
-The framework exposes one versioned C function through a fixed app-bundle path. The shell owns the SDL UIKit bootstrap, and the framework and shell share the pinned SDL dylib. Packaging checks the shared library's install name and exported symbols before replacing the shell's SDL. The runtime initializes and releases an SDL video reference and submits a Metal command buffer. Its retail validator checks the user's authorized installation under `Documents/ReforgedRetail`. The probe leaves the working directory, environment, and existing game settings alone. Installation of this one Hub app requires signing its embedded framework and dylibs along with the app.
+The launcher opens `ReforgedDiagnostics.framework` from the app bundle and calls its one versioned C function. The diagnostic links SDL and the upstream retail-layout validator with its POSIX file helpers. The shell owns the SDL UIKit bootstrap. The probe acquires and releases an SDL video reference, submits a Metal command buffer, and checks for the expected retail layout under `Documents/ReforgedRetail`. A passing Metal probe confirms command submission and completion. The retail result checks file presence, and Hub resource presence is reported separately. Gameplay stays disabled.
+
+The engine framework in build `4f864816c` ran C++ static constructors inside `dlopen`. The registry's file-scope `AsciiString` started the legacy memory manager and its debug-log cleanup before the probe entry point. The iPad aborted in libsystem_malloc during path resolution for that cleanup. The diagnostic build excludes the engine and its startup code. Build and packaging checks enforce the diagnostic library set, reject load-time initializer sections, and reject the old framework in the app. The experimental packager continues to verify that the pinned SDL dylib exports every symbol exported by the shell's SDL before replacing it. Sign the embedded framework and dylibs along with the app.
 
 ### Cloud resources
 
@@ -45,6 +47,6 @@ At runtime the app expects an authorized retail install copied to its own Files 
 
 ## Validation still required
 
-Standalone GitHub run [46181253294](https://github.com/dvorovrus/Generals-Mac-iOS-iPad/actions/runs/46181253294) built the unsigned baseline. The combined build still needs an iPhoneOS compile and link, packaging verification, and device testing. Verify repeated checks, returning to the launcher, foreground and background transitions, and legacy DXVK launches after the Reforged check.
+Standalone GitHub run [46181253294](https://github.com/dvorovrus/Generals-Mac-iOS-iPad/actions/runs/46181253294) built the unsigned baseline. The combined build still needs an iPhoneOS compile and link, packaging verification, and device testing. On iPad, run the check repeatedly with the retail directory absent and with a recognized layout. Confirm that it reports Metal, retail layout, and Hub resource presence separately, with gameplay disabled. Repeat after backgrounding and foregrounding the app. Then launch Zero Hour and installed mods through the Hub and confirm their resources remain available.
 
 Gameplay is gated. Upstream's normal startup, archive-loss and error paths can terminate the process, and its standalone entry changes process-wide state. Gameplay needs a recoverable initialization and shutdown path, an isolated Reforged save directory, verified rendering, audio, input and background behavior, and a tested return to Hub.

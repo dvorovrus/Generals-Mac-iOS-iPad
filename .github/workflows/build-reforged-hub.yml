@@ -41,7 +41,7 @@ jobs:
           echo '61f6212c3823f165ac2ffbf5dd093974e766460ab32c3714b3d9478fe8b6573c  inputs/GeneralsZH-Hub-Online-unsigned.ipa' \
             | shasum -a 256 -c -
 
-      - name: Build embedded Reforged iPadOS runtime
+      - name: Build Reforged iPadOS diagnostics
         shell: bash
         run: |
           set -euo pipefail
@@ -73,16 +73,17 @@ jobs:
           apps="$(find "$temp/Payload" -mindepth 1 -maxdepth 1 -type d -name '*.app' -print)"
           test "$(printf '%s\n' "$apps" | grep -c .)" -eq 1
           app="$apps"
-          test -s "$app/Frameworks/ReforgedRuntime.framework/ReforgedRuntime"
+          test -s "$app/Frameworks/ReforgedDiagnostics.framework/ReforgedDiagnostics"
+          test ! -e "$app/Frameworks/ReforgedRuntime.framework"
           test -s "$app/Frameworks/libGeneralsXLauncher.dylib"
           test -s "$app/Frameworks/libSDL3.0.dylib"
           test -s "$app/Launcher/app.js"
           test -s "$app/ReforgedLicenses/Source.txt"
-          xcrun lipo -archs "$app/Frameworks/ReforgedRuntime.framework/ReforgedRuntime" | grep -qx arm64
-          xcrun nm -gjU "$app/Frameworks/ReforgedRuntime.framework/ReforgedRuntime" \
+          xcrun lipo -archs "$app/Frameworks/ReforgedDiagnostics.framework/ReforgedDiagnostics" | grep -qx arm64
+          xcrun nm -gjU "$app/Frameworks/ReforgedDiagnostics.framework/ReforgedDiagnostics" \
             | grep -qx '_GXReforgedProbeV1'
-          test ! -d "$app/Frameworks/ReforgedRuntime.framework/_CodeSignature"
-          echo 'Experimental combined IPA archive and embedded runtime verified.'
+          test ! -d "$app/Frameworks/ReforgedDiagnostics.framework/_CodeSignature"
+          echo 'Experimental combined IPA archive and embedded diagnostics verified.'
 
       - name: Upload experimental Hub IPA
         uses: actions/upload-artifact@v4

@@ -135,7 +135,7 @@ function syncNativeSystemStatus() {
   statusLabel.classList.toggle("status-text--warning", !installed || updateAvailable || damaged);
   statusLabel.classList.toggle("status-text--ready", installed && healthy && !updateAvailable);
   playLabel.textContent = damaged ? "REPAIR" : (!installed ? "INSTALL" : (updateAvailable ? "UPDATE" :
-    (profile?.runtimeCheckOnly ? "CHECK RUNTIME" : "PLAY")));
+    (profile?.runtimeCheckOnly ? "CHECK GRAPHICS" : "PLAY")));
 }
 
 async function syncNativeState() {
@@ -1353,7 +1353,7 @@ function renderDiagnostics() {
     <div class="diagnostic-block" id="diagnosticReport">${diagnosticsReport()}</div>
     <div class="diagnostics-actions">
       <button type="button" class="diagnostics-action" data-diagnostics-refresh>Refresh</button>
-      ${nativeState?.reforgedRuntimeProbe ? '<button type="button" class="diagnostics-action" data-reforged-probe>Check Reforged runtime</button>' : ""}
+      ${nativeState?.reforgedRuntimeProbe ? '<button type="button" class="diagnostics-action" data-reforged-probe>Check Reforged graphics</button>' : ""}
       <button type="button" class="diagnostics-action" data-diagnostics-export>Save to Files</button>
       <button type="button" class="diagnostics-action" data-diagnostics-share>Share report + logs</button>
       <button type="button" class="diagnostics-action diagnostics-action--danger" data-diagnostics-clear>Clear logs</button>
@@ -1387,7 +1387,7 @@ function renderDiagnostics() {
       const result = await nativeRequest("reforgedRuntimeProbe");
       showToast(result.report);
     } catch (error) {
-      showToast(error.message || "Reforged runtime check failed");
+      showToast(error.message || "Reforged graphics check failed");
     } finally {
       reforgedProbe.disabled = false;
     }

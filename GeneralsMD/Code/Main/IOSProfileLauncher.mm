@@ -50,7 +50,7 @@ char gSelectedProfile[64] = "vanilla";
 GeneralsXIOSDiagnosticClearCallback gDiagnosticClearCallback = nullptr;
 
 #if defined(GX_EXPERIMENTAL_REFORGED)
-// GeneralsX @feature Codex 28/11/2026 The runtime comes exclusively from the app bundle.
+// GeneralsX @bugfix Codex 29/11/2026 Load only the engine-free diagnostic from the app bundle.
 NSString *RunReforgedRuntimeProbe()
 {
     if (![NSThread isMainThread])
@@ -60,26 +60,29 @@ NSString *RunReforgedRuntimeProbe()
 
     NSBundle *bundle = NSBundle.mainBundle;
     NSString *binary = [bundle.privateFrameworksPath
-        stringByAppendingPathComponent:@"ReforgedRuntime.framework/ReforgedRuntime"];
-    // Keep the image resident once loaded. Its C++ globals have process lifetime.
-    static void *runtime = binary.length ? dlopen(binary.fileSystemRepresentation, RTLD_NOW | RTLD_LOCAL | RTLD_FIRST) : nullptr;
-    if (!runtime)
+        stringByAppendingPathComponent:@"ReforgedDiagnostics.framework/ReforgedDiagnostics"];
+    // Reuse the loaded image while allowing a failed load to be retried.
+    static void *diagnostics = nullptr;
+    if (!diagnostics && binary.length)
+        diagnostics = dlopen(binary.fileSystemRepresentation, RTLD_NOW | RTLD_LOCAL | RTLD_FIRST);
+    if (!diagnostics)
     {
         const char *details = dlerror();
-        fprintf(stderr, "[REFORGED] runtime load failed: %s\n", details ? details : "missing framework path");
-        return @"Reforged runtime failed to load. See the Hub log for details.";
+        fprintf(stderr, "[REFORGED] diagnostics load failed: %s\n", details ? details : "missing framework path");
+        return @"Reforged diagnostics failed to load. See the Hub log for details.";
     }
-    auto probe = reinterpret_cast<GXReforgedProbeFunctionV1>(dlsym(runtime, "GXReforgedProbeV1"));
+    auto probe = reinterpret_cast<GXReforgedProbeFunctionV1>(dlsym(diagnostics, "GXReforgedProbeV1"));
     if (!probe)
-        return @"Reforged runtime probe ABI is unavailable.";
+        return @"Reforged diagnostic ABI is unavailable.";
 
     NSString *retail = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/ReforgedRetail"];
     char report[1024] = {};
     probe(retail.fileSystemRepresentation, bundle.bundlePath.fileSystemRepresentation, report, sizeof(report));
     fprintf(stderr, "[REFORGED] %s\n", report);
-    NSString *result = [NSString stringWithUTF8String:report] ?: @"Reforged runtime returned an unreadable report.";
+    NSString *result = [NSString stringWithUTF8String:report] ?: @"Reforged diagnostics returned an unreadable report.";
     BOOL installed = GXHubProfileInstalled(@"reforged");
-    return [result stringByAppendingString:installed ? @" Hub resources present." : @" Hub resources absent."];
+    result = [result stringByAppendingString:installed ? @" Hub resources present." : @" Hub resources absent."];
+    return [result stringByAppendingString:@" Reforged gameplay is disabled."];
 }
 #endif
 
@@ -1942,7 +1945,7 @@ decidePolicyForNavigationAction:(WKNavigationAction *)navigationAction
 
         if (available)
         {
-            UIButton *play = MakeButton(GXHubIsReforgedProfile(profileId) ? @"Check runtime" : @"Play",
+            UIButton *play = MakeButton(GXHubIsReforgedProfile(profileId) ? @"Check graphics" : @"Play",
                                         self, @selector(playHubMod:));
             play.accessibilityIdentifier = profileId;
             [play.widthAnchor constraintEqualToConstant:130.0].active = YES;

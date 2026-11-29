@@ -40,7 +40,7 @@ targets=(generals zh_overlay)
 if [[ "$hub_runtime" == ON ]]; then
   git -C "$REPO" apply "$port/hub-runtime.patch"
   cp "$port"/ReforgedHubRuntime.{h,cpp} "$CODE/Main/"
-  targets=(generals)
+  targets=(ReforgedDiagnostics)
 fi
 mkdir "$workspace/vendor-tmp"
 TMPDIR="$workspace/vendor-tmp" ZH_SKIP_ART=1 bash "$CODE/Tools/vendor.sh"
@@ -59,11 +59,11 @@ cmake --build "$BUILD" --target "${targets[@]}"
 binary="$BUILD/generals.app/generals"
 link_rule='generals[.]app/generals: CXX_EXECUTABLE_LINKER'
 if [[ "$hub_runtime" == ON ]]; then
-  binary="$BUILD/ReforgedRuntime.framework/ReforgedRuntime"
-  link_rule='ReforgedRuntime[.]framework/ReforgedRuntime: CXX_SHARED_LIBRARY_LINKER'
+  binary="$BUILD/ReforgedDiagnostics.framework/ReforgedDiagnostics"
+  link_rule='ReforgedDiagnostics[.]framework/ReforgedDiagnostics: CXX_SHARED_LIBRARY_LINKER'
 fi
 if [[ ! -f "$binary" ]]; then
-  echo "Expected Reforged iPadOS executable not found: $binary" >&2
+  echo "Expected Reforged iPadOS binary not found: $binary" >&2
   exit 1
 fi
 [[ "$(xcrun lipo -archs "$binary")" == arm64 ]]
@@ -71,11 +71,11 @@ xcrun vtool -show-build "$binary" | awk '$1 == "platform" && $2 == "IOS" { found
 if ! xcrun otool -L "$binary" | awk -v hub="$hub_runtime" '
   NR > 1 && $1 !~ /^\/(System\/Library\/|usr\/lib\/)/ {
     if (hub == "ON" && $1 == "@rpath/libSDL3.0.dylib") { sdl++; next }
-    if (hub == "ON" && $1 == "@rpath/ReforgedRuntime.framework/ReforgedRuntime") { next }
+    if (hub == "ON" && $1 == "@rpath/ReforgedDiagnostics.framework/ReforgedDiagnostics") { next }
     bad=1
   }
   END { exit (bad || (hub == "ON" && sdl != 1)) }'; then
-  echo "Unexpected dynamic dependency in the Reforged executable." >&2
+  echo "Unexpected dynamic dependency in the Reforged binary." >&2
   exit 1
 fi
 
@@ -114,6 +114,14 @@ entries="$(package_license_entries "$license_table" "${library_names[@]}")" || {
 }
 
 if [[ "$hub_runtime" == ON ]]; then
+  # GeneralsX @bugfix Codex 29/11/2026 Limit the diagnostic to the retail validator's
+  # static dependency closure. The engine and renderer require a separate startup path.
+  for library in "${library_names[@]}"; do
+    case "$library" in
+      installroot|wwlib|wwdebug) ;;
+      *) echo "Unexpected static library in Reforged diagnostics: $library" >&2; exit 1 ;;
+    esac
+  done
   [[ "$(xcrun nm -gjU "$binary")" == _GXReforgedProbeV1 ]]
   sdl="$BUILD/SDL3/libSDL3.0.dylib"
   [[ "$(xcrun lipo -archs "$sdl")" == arm64 ]]

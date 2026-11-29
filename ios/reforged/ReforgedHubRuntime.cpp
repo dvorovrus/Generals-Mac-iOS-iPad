@@ -5,8 +5,8 @@
 
 #include <cstdio>
 
-// GeneralsX @feature Codex 28/11/2026 Exercise Reforged's shared SDL Metal path
-// and retail validator with UIKit already running. Gameplay remains gated.
+// GeneralsX @bugfix Codex 29/11/2026 Check SDL Metal and the retail layout without
+// starting the Reforged engine. The result covers a Metal command buffer submission.
 extern "C" int GXReforgedProbeV1(const char *retailRoot, const char *bundleRoot,
                                  char *report, size_t reportSize)
 {
