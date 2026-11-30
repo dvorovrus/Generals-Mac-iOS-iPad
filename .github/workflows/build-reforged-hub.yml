@@ -41,6 +41,7 @@ jobs:
           python3 scripts/qa/ios/test-reforged-gxmod.py
           python3 scripts/qa/ios/test-reforged-fonts.py --self-test
           python3 scripts/qa/ios/test-reforged-touch-settings.py
+          python3 scripts/qa/ios/test-reforged-crash-telemetry.py
 
       - name: Prepare iPadOS build tools
         shell: bash

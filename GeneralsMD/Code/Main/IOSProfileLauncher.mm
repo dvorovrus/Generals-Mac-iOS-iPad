@@ -359,6 +359,12 @@ NSArray<NSString *> *DiagnosticReplayPaths()
     return paths;
 }
 
+NSString *ReforgedDiagnosticPath(NSString *name)
+{
+    return [[NSHomeDirectory() stringByAppendingPathComponent:
+        @"Library/Application Support/GeneralsX/Reforged"] stringByAppendingPathComponent:name];
+}
+
 NSString *DiagnosticsExportDirectoryPath()
 {
     return DocumentsFilePath(@"Diagnostics");
@@ -401,6 +407,19 @@ NSArray<NSURL *> *ExportDiagnosticsSnapshot(NSString *reportText)
             fprintf(stderr, "[HUB-DIAG] log export failed '%s': %s\n",
                     name.UTF8String,
                     copyError.localizedDescription.UTF8String ?: "unknown");
+    }
+
+    // Unlike stderr, these tiny status files survive an OS jetsam kill
+    // and identify the last game phase and memory footprint before it.
+    for (NSString *name in @[@"ReforgedRunStatus.txt", @"ReforgedLastHeartbeat.txt"])
+    {
+        NSString *source = ReforgedDiagnosticPath(name);
+        if (![fileManager fileExistsAtPath:source])
+            continue;
+        NSString *destination = [directory stringByAppendingPathComponent:name];
+        [fileManager removeItemAtPath:destination error:nil];
+        if ([fileManager copyItemAtPath:source toPath:destination error:nil])
+            [files addObject:[NSURL fileURLWithPath:destination]];
     }
 
     for (NSString *source in DiagnosticReplayPaths())
@@ -2966,6 +2985,14 @@ decidePolicyForNavigationAction:(WKNavigationAction *)navigationAction
         [NSString stringWithFormat:@"%lu/10 (%@)",
                                    (unsigned long)sessionLogCount,
                                    HumanReadableBytes(sessionLogBytes)];
+    NSString *lastReforgedRun = [NSString stringWithContentsOfFile:
+        ReforgedDiagnosticPath(@"ReforgedRunStatus.txt") encoding:NSUTF8StringEncoding error:nil];
+    NSString *lastHeartbeat = [NSString stringWithContentsOfFile:
+        ReforgedDiagnosticPath(@"ReforgedLastHeartbeat.txt") encoding:NSUTF8StringEncoding error:nil];
+    BOOL unfinishedReforged = [lastReforgedRun hasPrefix:@"phase=running"];
+    NSString *reforgedStatus = lastReforgedRun == nil ? @"No run marker yet"
+        : unfinishedReforged ? @"Unfinished (may have crashed or been killed by iPadOS)"
+        : [lastReforgedRun componentsSeparatedByString:@"\n"].firstObject;
 
     NSMutableArray<NSString *> *installedModDescriptions = [NSMutableArray array];
     for (NSDictionary<NSString *, id> *manifest in GXHubInstalledModEntries())
@@ -3005,7 +3032,9 @@ decidePolicyForNavigationAction:(WKNavigationAction *)navigationAction
          "Enhanced settings: %@\n"
          "Contra settings: %@\n"
          "Current session: %@\n"
-         "Session logs: %@\n",
+         "Session logs: %@\n"
+         "Reforged previous run: %@\n"
+         "Reforged heartbeat: %@\n",
         shortVersion,
         shortVersion,
         buildVersion,
@@ -3026,7 +3055,10 @@ decidePolicyForNavigationAction:(WKNavigationAction *)navigationAction
         enhancedSettingsText,
         contraSettingsText,
         currentLogText,
-        sessionLogsText];
+        sessionLogsText,
+        reforgedStatus,
+        lastHeartbeat.length > 0 ? [lastHeartbeat stringByTrimmingCharactersInSet:
+            NSCharacterSet.whitespaceAndNewlineCharacterSet] : @"Not recorded yet"];
 }
 
 - (void)buildDiagnostics

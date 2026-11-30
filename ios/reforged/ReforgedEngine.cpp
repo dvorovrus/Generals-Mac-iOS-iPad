@@ -29,6 +29,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <exception>
+#include <ctime>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -55,6 +56,28 @@ namespace
 {
 CriticalSection unicodeSection, dmaSection, memorySection, logSection;
 bool engineUsed = false;
+
+// A jetsam kill (or native SIGABRT) cannot call any in-process crash handler.
+// The persisted run marker and the SDL heartbeat survive the next Hub launch.
+void recordReforgedRun(const char *state, const char *phase)
+{
+    if (!state || state[0] != '/')
+        return;
+    char path[PATH_MAX];
+    const int count = std::snprintf(path, sizeof(path), "%s/ReforgedRunStatus.txt", state);
+    if (count <= 0 || (size_t)count >= sizeof(path))
+        return;
+    FILE *file = std::fopen(path, "w");
+    if (!file)
+    {
+        std::fprintf(stderr, "[REFORGED-DIAG] cannot save %s run marker\n", phase);
+        return;
+    }
+    std::fprintf(file, "phase=%s\nunixSeconds=%lld\n", phase,
+                 (long long)std::time(nullptr));
+    std::fclose(file);
+    std::fprintf(stderr, "[REFORGED-DIAG] run phase=%s\n", phase);
+}
 
 // Avoid the std::filesystem::path temporary allocated by one C++ runtime and
 // deleted by another inside the already-running Game Hub (iPad SIGABRT +272).
@@ -146,6 +169,8 @@ extern "C" int GXReforgedRunEngineV1(const char *retailRoot, const char *overlay
         return GX_REFORGED_ENGINE_INVALID_INPUT;
     }
 
+    bool gameEntered = false;
+    char markerState[PATH_MAX] = {};
     try
     {
         char retail[PATH_MAX] = {};
@@ -226,8 +251,12 @@ extern "C" int GXReforgedRunEngineV1(const char *retailRoot, const char *overlay
 
         char gameName[] = "Reforged";
         char *arguments[] = { gameName, nullptr };
+        strlcpy(markerState, state, sizeof(markerState));
+        recordReforgedRun(markerState, "running");
+        gameEntered = true;
         std::fprintf(stderr, "[REFORGED] entering GameMain\n");
         GameMain(1, arguments);
+        recordReforgedRun(markerState, "exited");
         std::fprintf(stderr, "[REFORGED] GameMain returned\n");
         SdlGameEngine_releaseWindow();
         delete TheVersion;
@@ -239,10 +268,14 @@ extern "C" int GXReforgedRunEngineV1(const char *retailRoot, const char *overlay
     }
     catch (const std::exception &error)
     {
+        if (gameEntered)
+            recordReforgedRun(markerState, "exception");
         std::snprintf(report, reportSize, "Reforged setup failed: %s", error.what());
     }
     catch (...)
     {
+        if (gameEntered)
+            recordReforgedRun(markerState, "exception");
         std::snprintf(report, reportSize, "Reforged stopped with incomplete engine state.");
     }
     return GX_REFORGED_ENGINE_START_FAILED;

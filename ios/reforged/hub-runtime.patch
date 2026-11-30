@@ -166,10 +166,69 @@ diff --git a/GeneralsMD/Code/Libraries/Source/WWVegas/WW3D2/glyphrasteriser.cpp 
 diff --git a/GeneralsMD/Code/GameEngineDevice/Source/SdlDevice/Common/SdlGameEngine.cpp b/GeneralsMD/Code/GameEngineDevice/Source/SdlDevice/Common/SdlGameEngine.cpp
 --- a/GeneralsMD/Code/GameEngineDevice/Source/SdlDevice/Common/SdlGameEngine.cpp
 +++ b/GeneralsMD/Code/GameEngineDevice/Source/SdlDevice/Common/SdlGameEngine.cpp
-@@ -55,6 +55,172 @@
+@@ -54,6 +54,230 @@
+ #include <stdio.h>
  #include <stdlib.h>
  #include <string.h>
- 
++#if defined(ZH_REFORGED_HUB_TOUCH)
++#include <mach/mach.h>
++#include <mach/task_info.h>
++#include <limits.h>
++#endif
++
++// iPadOS may jetsam the game for memory pressure without calling GameMain's
++// error handlers. Write a cheap 20-second footprint heartbeat to the isolated
++// Reforged state folder; preserve the last sample across an abrupt process
++// termination, without modifying the installed retail archives or save games.
++#if defined(ZH_REFORGED_HUB_TOUCH)
++namespace {
++static Uint64 s_reforgedMemoryStarted = 0;
++static Uint64 s_reforgedMemoryLast = 0;
++
++static void reportReforgedMemory(const char *reason, bool urgent = false)
++{
++    const Uint64 now = SDL_GetTicks();
++    if (s_reforgedMemoryStarted == 0)
++        s_reforgedMemoryStarted = now;
++    if (!urgent && s_reforgedMemoryLast != 0 && now - s_reforgedMemoryLast < 20000)
++        return;
++    s_reforgedMemoryLast = now;
++
++    task_vm_info_data_t vm = {};
++    mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
++    const kern_return_t error = task_info(mach_task_self(), TASK_VM_INFO,
++                                          reinterpret_cast<task_info_t>(&vm), &count);
++    const double mb = 1024.0 * 1024.0;
++    char line[512];
++    if (error == KERN_SUCCESS) {
++        snprintf(line, sizeof(line),
++                 "[REFORGED-MEM] elapsedSec=%llu reason=%s footprintMB=%.1f residentMB=%.1f compressedMB=%.1f",
++                 (unsigned long long)((now - s_reforgedMemoryStarted)/1000),
++                 reason, (double)vm.phys_footprint/mb, (double)vm.resident_size/mb,
++                 (double)vm.compressed/mb);
++    } else {
++        snprintf(line, sizeof(line), "[REFORGED-MEM] elapsedSec=%llu reason=%s taskInfoError=%d",
++                 (unsigned long long)((now - s_reforgedMemoryStarted)/1000), reason, (int)error);
++    }
++    fprintf(stderr, "%s\n", line);
++    fflush(stderr);
++
++    const char *root = getenv("ZH_USER_DATA_DIR");
++    if (root && root[0] == '/') {
++        char path[PATH_MAX];
++        const int len = snprintf(path, sizeof(path), "%s/ReforgedLastHeartbeat.txt", root);
++        if (len > 0 && (size_t)len < sizeof(path)) {
++            FILE *fp = fopen(path, "w");
++            if (fp) {
++                fprintf(fp, "%s\n", line);
++                fclose(fp);
++            }
++        }
++    }
++}
++} // anonymous namespace
++#endif // ZH_REFORGED_HUB_TOUCH
++
 +// The experimental iPad Hub runs Reforged without the SDL3 touch gesture
 +// adapter used by GeneralsX. Translate touches into the existing mouse pipeline
 +// so menus get hover+tap, 1-finger drags select, 2-finger drags pan, and pinch
@@ -335,11 +394,16 @@ diff --git a/GeneralsMD/Code/GameEngineDevice/Source/SdlDevice/Common/SdlGameEng
 +}
 +} // anonymous namespace
 +#endif // ZH_REFORGED_HUB_TOUCH
-+
+ 
  // WinMain's DEFAULT_XRESOLUTION and DEFAULT_YRESOLUTION: the window's size until W3DDisplay sizes it to
  // the game's resolution when the device is made, as dx8wrapper does on Windows (W3DWindowHooks.h).
- static const int INITIAL_WINDOW_WIDTH = 800;
-@@ -336,6 +502,10 @@
+@@ -333,9 +557,16 @@
+ 	if (!m_sdlVideoStarted)
+ 		return;
+ 
++#if defined(ZH_REFORGED_HUB_TOUCH)
++	reportReforgedMemory( "periodic" );
++#endif
  	SDL_Event event;
  	while (SDL_PollEvent( &event ))
  	{
@@ -350,7 +414,28 @@ diff --git a/GeneralsMD/Code/GameEngineDevice/Source/SdlDevice/Common/SdlGameEng
  		switch (event.type)
  		{
  			case SDL_EVENT_QUIT:
-@@ -368,6 +538,9 @@
+@@ -349,6 +580,20 @@
+ 				}
+ 				break;
+ 
++#if defined(ZH_REFORGED_HUB_TOUCH)
++			case SDL_EVENT_LOW_MEMORY:
++				reportReforgedMemory( "low-memory-warning", true );
++				break;
++			case SDL_EVENT_WILL_ENTER_BACKGROUND:
++			case SDL_EVENT_DID_ENTER_BACKGROUND:
++				reportReforgedMemory( "background", true );
++				setIsActive( FALSE );
++				break;
++			case SDL_EVENT_DID_ENTER_FOREGROUND:
++				reportReforgedMemory( "foreground", true );
++				setIsActive( TRUE );
++				break;
++#endif
+ 			case SDL_EVENT_WINDOW_FOCUS_GAINED:
+ 				if (TheAudio)
+ 					TheAudio->regainFocus();
+@@ -368,6 +613,9 @@
  				break;
  		}
  	}
